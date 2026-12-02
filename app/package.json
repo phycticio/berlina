@@ -1,0 +1,40 @@
+{
+  "name": "berlina",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.7"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/server.ts",
+    "build:web": "vite build",
+    "typecheck": "tsc -p tsconfig.json && tsc -p web/tsconfig.json",
+    "test": "node --disable-warning=ExperimentalWarning --test server/*.test.ts"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.0.2",
+    "@fastify/static": "^10.1.10",
+    "fastify": "^5.3.2",
+    "nodemailer": "10.6.0",
+    "openid-client": "^6.5.0",
+    "sharp": "0.35.5",
+    "yaml": "^2.8.0",
+    "yazl": "^3.3.1"
+  },
+  "devDependencies": {
+    "@fontsource-variable/montserrat": "^5.3.0",
+    "@fontsource-variable/open-sans": "^5.3.0",
+    "@types/node": "^24.10.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@types/yazl": "^3.3.1",
+    "@vitejs/plugin-react": "^4.4.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "tus-js-client": "^4.3.1",
+    "typescript": "^5.8.3",
+    "uplot": "1.6.32",
+    "vite": "^6.3.5"
+  }
+}

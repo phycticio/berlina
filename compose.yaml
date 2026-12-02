@@ -1,0 +1,145 @@
+# Berlina: home server portal and SSO, at https://berlina.mody.es
+# Deployed to /Volumes/Extreme/berlina.mody.es on home.local. Secrets live in ${BERLINA_SECRETS}
+# (see scripts/gen-secrets.sh). NPM reaches both services through host.docker.internal.
+name: berlina
+
+services:
+  app:
+    build: ./app
+    image: berlina-app:0.1.0
+    container_name: berlina_app
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8400:8400"
+    environment:
+      BERLINA_PUBLIC_URL: https://berlina.mody.es
+      BERLINA_OIDC_ISSUER: https://auth.mody.es
+      BERLINA_OIDC_CLIENT_ID: berlina
+      BERLINA_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc-client-berlina.secret
+      BERLINA_DB: /data/berlina.sqlite
+      BERLINA_AUTHELIA_USERS_FILE: /authelia-users/users_database.yml
+      BERLINA_AUTHELIA_NOTIFICATION_FILE: /authelia-notify/notification.txt
+      BERLINA_DOCKER_URL: http://socket-proxy:2375
+      BERLINA_HOST_STATUS_FILE: /host-status/host.json
+      BERLINA_FILES_DIR: /files
+      # Small copies of photos for the file browser (server/previews.ts), on the Extreme SSD so browsing a shoot
+      # doesn't read the originals again. Copies past the cap (least recently used first) are removed.
+      BERLINA_PREVIEW_DIR: /previews
+      BERLINA_PREVIEW_CACHE_BYTES: "53687091200"   # 50 GB
+      BERLINA_ELEMENTS_POLICY: /elements-policy/policy.json
+      # The drives are virtiofs shares from the Mac (FUSE). A drive missing when Colima started shows up as a
+      # plain folder on the VM disk; Berlina then calls it "not connected" instead of writing into the VM.
+      BERLINA_DRIVE_FS_TYPE: "0x65735546"
+      # Share link emails (server/mail.ts): the same Brevo SMTP relay, login and sender as Authelia.
+      BERLINA_SMTP_HOST: smtp-relay.brevo.com
+      BERLINA_SMTP_PORT: "587"
+      BERLINA_SMTP_USER_FILE: /run/secrets/brevo.username
+      BERLINA_SMTP_PASSWORD_FILE: /run/secrets/brevo.password
+      BERLINA_MAIL_FROM: berlina@mody.es
+      # More libuv threads than the default 4: file work on the drives (virtiofs) is slow, and with only 4 threads one
+      # big copy or delete makes every other file read and DNS lookup wait.
+      UV_THREADPOOL_SIZE: "16"
+    volumes:
+      - app_data:/data
+      - authelia_users:/authelia-users
+      - authelia_notify:/authelia-notify:ro   # only to show admins the latest one-time code
+      - ${BERLINA_CONTROL:-/Users/javo/berlina-control}/status:/host-status:ro   # written by the es.mody.berlina.host-status job
+      - ${BERLINA_SECRETS:?set BERLINA_SECRETS in .env}/app/oidc-client-berlina.secret:/run/secrets/oidc-client-berlina.secret:ro
+      - ${BERLINA_SECRETS}/authelia/brevo.username:/run/secrets/brevo.username:ro
+      - ${BERLINA_SECRETS}/authelia/brevo.password:/run/secrets/brevo.password:ro
+      # File manager. Movies and Elements can be changed; Mariana and Extreme are read-only.
+      - /Volumes/Movies:/files/movies
+      - /Volumes/Elements:/files/elements
+      - /Volumes/Mariana:/files/mariana:ro
+      - /Volumes/Extreme:/files/extreme:ro
+      # Photo preview cache; hidden in the file manager (".berlina-*"). deploy.sh creates the folder.
+      - /Volumes/Extreme/.berlina-previews:/previews
+      # Charlie's Elements access policy; Berlina edits who can see which Elements folder.
+      - ${CHARLIE_CONTROL:-/Users/javo/charlie-control}/elements/policy:/elements-policy
+      # NPM's access and error logs, read-only: only the `logs` folder of its data volume, never its database.
+      - type: volume
+        source: npm_data
+        target: /npm-logs
+        read_only: true
+        volume:
+          subpath: logs
+    networks: [default, dockerproxy]
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8400/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  authelia:
+    image: authelia/authelia:4.39.20
+    container_name: berlina_authelia
+    restart: unless-stopped
+    # Run as the same uid as the app (node, 1000): no root entrypoint, and the users file the
+    # app writes (mode 640) is readable. The data volume was chowned to 1000 once at install.
+    user: "1000:1000"
+    depends_on:
+      app:
+        condition: service_healthy   # the app writes the users file Authelia reads
+    ports:
+      - "127.0.0.1:9091:9091"
+    environment:
+      TZ: Europe/Madrid
+      X_AUTHELIA_CONFIG_FILTERS: template
+      AUTHELIA_SESSION_SECRET_FILE: /secrets/session.secret
+      AUTHELIA_STORAGE_ENCRYPTION_KEY_FILE: /secrets/storage.key
+      AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET_FILE: /secrets/reset-jwt.secret
+      AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET_FILE: /secrets/oidc-hmac.secret
+    volumes:
+      - ./authelia/configuration.yml:/config/configuration.yml:ro
+      - authelia_data:/config/data
+      - authelia_notify:/config/notify
+      - authelia_users:/users:ro
+      - ${BERLINA_SECRETS}/authelia:/secrets:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # Filtered Docker API for the app, same pattern as charlie_socket_proxy. Only the paths below get
+  # through (API pinned to v1.47, full 64-hex ids); exec, create, pull, update, volumes, etc. are refused.
+  # Reading: events (history), top (processes), changes (files changed since the image), networks, image layers.
+  socket-proxy:
+    image: wollomatic/socket-proxy:1.14.0
+    container_name: berlina_socket_proxy
+    restart: unless-stopped
+    user: "65534:991"   # 991 is the docker group that owns the socket inside the Colima VM
+    read_only: true
+    command:
+      - '-loglevel=INFO'
+      - '-listenip=0.0.0.0'
+      - '-allowfrom=app'
+      - '-allowGET=/v1\.47/(_ping|info|version|events|system/df|images/json|images/sha256:[a-f0-9]{64}/(json|history)|networks|networks/[a-f0-9]{64}|containers/json|containers/[a-f0-9]{64}/(json|logs|stats|top|changes))'
+      - '-allowPOST=/v1\.47/(containers/[a-f0-9]{64}/(start|stop|restart)|images/prune)'
+      - '-allowDELETE=/v1\.47/images/sha256:[a-f0-9]{64}'
+      - '-watchdoginterval=600'
+      - '-stoponwatchdog'
+      - '-shutdowngracetime=5'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [dockerproxy]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+
+networks:
+  default: {}
+  dockerproxy:
+    internal: true   # no internet; only the app and the proxy
+
+volumes:
+  npm_data:
+    external: true
+    name: proxy_data   # NPM's volume (compose project `proxy`); Berlina mounts only its logs folder
+  app_data:
+  authelia_data:
+  authelia_users:
+  authelia_notify:

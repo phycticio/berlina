@@ -1,0 +1,406 @@
+/*
+ * Berlina look for the Authelia sign-in pages (auth.mody.es, auth.mody.cloud, auth.phycticio.com).
+ * NPM adds <link rel="stylesheet" href="/berlina-theme/theme.css"> to Authelia's HTML and proxies
+ * /berlina-theme/ to Berlina's /auth-theme/ (scripts/auth-theme.sh). Authelia's CSP allows styles,
+ * fonts and images from its own origin, so everything here is loaded from that origin.
+ * Same palette and contrast rules as app/web/src/styles.css: every text pair is at least 4.5:1, and
+ * orange is never text on a light surface (2:1 on white).
+ * Authelia's UI is Material UI: the Mui* class names are stable, the mui-xxxx ones are not (never use them).
+ */
+@font-face {
+  font-family: 'Montserrat Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url(fonts/montserrat-latin-wght-normal.woff2) format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Montserrat Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url(fonts/montserrat-latin-ext-wght-normal.woff2) format('woff2-variations');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Open Sans Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 300 800;
+  src: url(fonts/open-sans-latin-wght-normal.woff2) format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Open Sans Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 300 800;
+  src: url(fonts/open-sans-latin-ext-wght-normal.woff2) format('woff2-variations');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+  --font-text: 'Open Sans Variable', 'Open Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: 'Montserrat Variable', 'Montserrat', var(--font-text);
+  --bg: #f5f5f5;
+  --surface: #ffffff;
+  --surface-2: #ebebeb;
+  --fg: #14213d;
+  --muted: #55607a;
+  --line: #e5e5e5;
+  --line-strong: #d2d4d9;
+  --field-border: #878e9b;
+  --accent: #14213d;
+  --accent-hover: #24365e;
+  --accent-fg: #ffffff;
+  --link: #14213d;
+  --focus: #14213d;
+  --bad: #b3261e;
+  --bad-soft: #fde8e6;
+  --ok: #1d6b3f;
+  --ok-soft: #e3f3e8;
+  --warn: #8a4f00;
+  --warn-soft: #fff1d6;
+  --info-soft: #e8ecf4;
+  --logo-ring: rgb(255 255 255 / 0.08);
+  --shadow-card: 0 1px 2px rgb(20 33 61 / 0.05), 0 12px 40px rgb(20 33 61 / 0.09);
+  --ease: cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000;
+    --surface: #0f1a31;
+    --surface-2: #1a2a4c;
+    --fg: #ffffff;
+    --muted: #a9b2c5;
+    --line: #1f2c4b;
+    --line-strong: #34446b;
+    --field-border: #5d6d94;
+    --accent: #fca311;
+    --accent-hover: #fdb43f;
+    --accent-fg: #000000;
+    --link: #fca311;
+    --focus: #fca311;
+    --bad: #ff9b92;
+    --bad-soft: #3a1414;
+    --ok: #7fd6a1;
+    --ok-soft: #0f2e1f;
+    --warn: #fcc062;
+    --warn-soft: #2c2412;
+    --info-soft: #1a2a4c;
+    --logo-ring: rgb(255 255 255 / 0.16);
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.5), 0 16px 48px rgb(0 0 0 / 0.5);
+  }
+}
+
+/* Page and type */
+html,
+body {
+  background: var(--bg) !important;
+  color: var(--fg) !important;
+}
+body,
+#root,
+#root .MuiTypography-root,
+#root .MuiButtonBase-root,
+#root .MuiInputBase-root,
+#root .MuiFormLabel-root,
+#root .MuiMenuItem-root,
+.MuiPopover-root .MuiMenuItem-root,
+.MuiSnackbar-root,
+.MuiDialog-root {
+  font-family: var(--font-text) !important;
+  -webkit-font-smoothing: antialiased;
+}
+#root .MuiTypography-root {
+  color: var(--fg);
+}
+#root .MuiTypography-h5,
+#root .MuiTypography-h6,
+#root .MuiTypography-h4 {
+  font-family: var(--font-display) !important;
+  font-weight: 650 !important;
+  letter-spacing: -0.02em !important;
+  color: var(--fg) !important;
+}
+#root .MuiTypography-h5 {
+  font-size: 26px !important;
+}
+::selection {
+  background: rgb(252 163 17 / 0.35);
+}
+
+/* The sign-in card */
+#root .MuiContainer-maxWidthXs {
+  max-width: 420px !important;
+  margin: 24px auto !important;
+  padding: 36px 32px 28px !important;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  box-shadow: var(--shadow-card);
+}
+@media (max-width: 480px) {
+  #root .MuiContainer-maxWidthXs {
+    margin: 12px 16px !important;
+    padding: 28px 20px 22px !important;
+    border-radius: 20px;
+  }
+}
+
+/* Logo: Berlina's mark instead of Authelia's user icon (the first svg in the card) */
+#root .MuiContainer-maxWidthXs > .MuiGrid-container > .MuiGrid-root:first-child > svg:only-child {
+  width: 0 !important;
+  height: 0 !important;
+  opacity: 0;
+}
+#root .MuiContainer-maxWidthXs > .MuiGrid-container > .MuiGrid-root:first-child:has(> svg:only-child)::before {
+  content: '';
+  display: block;
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 4px;
+  border-radius: 15px;
+  background: url(logo.svg) center / cover no-repeat;
+  box-shadow:
+    inset 0 0 0 1px var(--logo-ring),
+    0 6px 18px rgb(20 33 61 / 0.25);
+}
+
+/* Fields */
+#root .MuiOutlinedInput-root {
+  border-radius: 12px !important;
+  background: var(--surface);
+  color: var(--fg) !important;
+}
+#root .MuiOutlinedInput-notchedOutline {
+  border-color: var(--field-border) !important;
+  border-width: 1px !important;
+  transition: border-color 0.18s var(--ease);
+}
+#root .MuiOutlinedInput-root:hover .MuiOutlinedInput-notchedOutline {
+  border-color: var(--fg) !important;
+}
+#root .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline {
+  border-color: var(--focus) !important;
+  border-width: 2px !important;
+}
+#root .MuiOutlinedInput-root.Mui-error .MuiOutlinedInput-notchedOutline {
+  border-color: var(--bad) !important;
+}
+#root .MuiInputBase-input {
+  color: var(--fg) !important;
+  -webkit-text-fill-color: var(--fg);
+  caret-color: var(--focus);
+}
+#root .MuiInputBase-input:-webkit-autofill {
+  -webkit-box-shadow: 0 0 0 100px var(--surface) inset !important;
+  -webkit-text-fill-color: var(--fg) !important;
+}
+#root .MuiFormLabel-root,
+#root .MuiInputLabel-root {
+  color: var(--muted) !important;
+}
+#root .MuiFormLabel-root.Mui-focused,
+#root .MuiInputLabel-root.Mui-focused {
+  color: var(--focus) !important;
+}
+#root .MuiFormLabel-root.Mui-error,
+#root .MuiFormHelperText-root.Mui-error {
+  color: var(--bad) !important;
+}
+#root .MuiFormHelperText-root {
+  color: var(--muted);
+}
+#root .MuiInputAdornment-root .MuiIconButton-root {
+  color: var(--muted) !important;
+}
+#root .MuiInputAdornment-root .MuiIconButton-root:hover {
+  color: var(--fg) !important;
+}
+
+/* Checkbox */
+#root .MuiCheckbox-root {
+  color: var(--field-border) !important;
+}
+#root .MuiCheckbox-root.Mui-checked {
+  color: var(--accent) !important;
+}
+#root .MuiFormControlLabel-label {
+  color: var(--fg) !important;
+  font-size: 15px !important;
+}
+
+/* Buttons */
+#root .MuiButton-root {
+  text-transform: none !important;
+  font-weight: 600 !important;
+  font-size: 15px !important;
+  letter-spacing: 0 !important;
+  border-radius: 12px !important;
+  min-height: 46px;
+  box-shadow: none !important;
+  transition:
+    background-color 0.18s var(--ease),
+    border-color 0.18s var(--ease),
+    transform 0.12s var(--ease) !important;
+}
+#root .MuiButton-root:active:not(.Mui-disabled) {
+  transform: scale(0.98);
+}
+#root .MuiButton-contained:not(.Mui-disabled) {
+  background: var(--accent) !important;
+  color: var(--accent-fg) !important;
+}
+#root .MuiButton-contained:not(.Mui-disabled):hover {
+  background: var(--accent-hover) !important;
+}
+/* The passkey button is the second choice: quiet, outlined */
+#root #passkey-sign-in-button:not(.Mui-disabled) {
+  background: var(--surface) !important;
+  color: var(--fg) !important;
+  border: 1px solid var(--line-strong) !important;
+}
+#root #passkey-sign-in-button:not(.Mui-disabled):hover {
+  background: var(--surface-2) !important;
+}
+#root #passkey-sign-in-button:not(.Mui-disabled) svg {
+  color: var(--fg) !important;
+  fill: currentColor !important;
+}
+#root .MuiButton-outlined:not(.Mui-disabled) {
+  color: var(--fg) !important;
+  border-color: var(--line-strong) !important;
+}
+#root .MuiButton-outlined:not(.Mui-disabled):hover {
+  background: var(--surface-2) !important;
+}
+#root .MuiButton-text:not(.Mui-disabled) {
+  color: var(--link) !important;
+}
+#root .MuiButton-text:not(.Mui-disabled):hover {
+  background: var(--surface-2) !important;
+}
+#root .MuiButton-root.Mui-disabled {
+  background: var(--surface-2) !important;
+  color: var(--muted) !important;
+}
+#root .MuiButtonBase-root:focus-visible,
+#root .Mui-focusVisible {
+  outline: 2px solid var(--focus) !important;
+  outline-offset: 2px;
+}
+
+/* Divider, links, small text */
+#root .MuiDivider-root::before,
+#root .MuiDivider-root::after {
+  border-color: var(--line-strong) !important;
+}
+#root .MuiDivider-root .MuiTypography-root {
+  color: var(--muted) !important;
+  font-size: 13px !important;
+}
+#root .MuiLink-root {
+  color: var(--link) !important;
+  text-decoration-color: rgb(252 163 17 / 0.8) !important;
+  text-underline-offset: 3px;
+}
+#root a.MuiLink-root[href*='authelia.com'] {
+  color: var(--muted) !important;
+  font-size: 12px !important;
+}
+#root .MuiGrid-root:has(> a.MuiLink-root[href*='authelia.com']) {
+  flex-basis: 100% !important;
+  max-width: 100% !important;
+  white-space: nowrap;
+}
+#root .MuiSvgIcon-colorPrimary,
+#root .MuiCircularProgress-colorPrimary {
+  color: var(--accent) !important;
+}
+
+/* Header: language picker */
+#root .MuiAppBar-root .MuiIconButton-root,
+#root .MuiAppBar-root .MuiTypography-root {
+  color: var(--muted) !important;
+}
+#root .MuiAppBar-root .MuiIconButton-root {
+  border-radius: 999px !important;
+}
+#root .MuiAppBar-root .MuiIconButton-root:hover {
+  background: var(--surface-2) !important;
+  color: var(--fg) !important;
+}
+.MuiPopover-paper,
+.MuiMenu-paper {
+  background: var(--surface) !important;
+  color: var(--fg) !important;
+  border: 1px solid var(--line);
+  border-radius: 14px !important;
+  box-shadow: var(--shadow-card) !important;
+}
+.MuiMenuItem-root.Mui-selected {
+  background: var(--surface-2) !important;
+}
+
+/* Messages (wrong password, codes sent, …) */
+.MuiAlert-root {
+  border-radius: 14px !important;
+  font-family: var(--font-text) !important;
+}
+.MuiAlert-standardError,
+.MuiAlert-filledError {
+  background: var(--bad-soft) !important;
+  color: var(--bad) !important;
+}
+.MuiAlert-standardSuccess,
+.MuiAlert-filledSuccess {
+  background: var(--ok-soft) !important;
+  color: var(--ok) !important;
+}
+.MuiAlert-standardWarning,
+.MuiAlert-filledWarning {
+  background: var(--warn-soft) !important;
+  color: var(--warn) !important;
+}
+.MuiAlert-standardInfo,
+.MuiAlert-filledInfo {
+  background: var(--info-soft) !important;
+  color: var(--fg) !important;
+}
+.MuiAlert-root .MuiAlert-icon,
+.MuiAlert-root .MuiIconButton-root {
+  color: inherit !important;
+}
+.MuiDialog-paper {
+  background: var(--surface) !important;
+  color: var(--fg) !important;
+  border-radius: 22px !important;
+}
+
+/* One-time code boxes on the second-factor page */
+#root input[type='tel'],
+#root .otp-container input,
+#root input[autocomplete='one-time-code'] {
+  border: 1px solid var(--field-border) !important;
+  border-radius: 12px !important;
+  background: var(--surface) !important;
+  color: var(--fg) !important;
+  font-family: var(--font-display) !important;
+  font-weight: 600 !important;
+}
+#root input[type='tel']:focus,
+#root .otp-container input:focus,
+#root input[autocomplete='one-time-code']:focus {
+  outline: none !important;
+  border: 2px solid var(--focus) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+  }
+}

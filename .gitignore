@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.env
+*.before-*
+.DS_Store
+PRIVATE.md

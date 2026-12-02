@@ -1,0 +1,218 @@
+# Authelia for Berlina. Rendered with X_AUTHELIA_CONFIG_FILTERS=template: the template
+# expressions below are filled in at start-up from files in /secrets and the environment.
+# Never write double curly braces in a comment here; the template filter parses comments too.
+# Users come from Berlina: it writes /users/users_database.yml. Don't edit that file by hand.
+theme: auto
+
+server:
+  address: tcp://:9091/
+
+log:
+  level: info
+
+totp:
+  issuer: Berlina
+  period: 30
+  digits: 6
+
+webauthn:
+  display_name: Berlina
+  enable_passkey_login: true
+
+authentication_backend:
+  refresh_interval: 1m          # disabled users and group changes take effect within a minute
+  password_reset:
+    disable: true               # passwords are managed in Berlina
+  password_change:
+    disable: true
+  file:
+    path: /users/users_database.yml
+    watch: true
+    search:
+      email: true               # log in with the email address as well as the username
+      case_insensitive: true
+    password:
+      algorithm: argon2
+
+access_control:
+  # Forward-auth rules are added app by app during the SSO rollout, ABOVE the final deny
+  # (the first matching rule wins).
+  default_policy: deny
+  rules:
+    # Navidrome's web UI (scripts/sso-navidrome.sh). /rest/ (Subsonic apps) and /share/ (public
+    # shares) never reach Authelia: NPM sends them straight to Navidrome with an empty Remote-User.
+    - domain: music.mody.cloud
+      subject: group:admins
+      policy: two_factor
+    - domain: music.mody.cloud
+      subject: [['group:family'], ['group:navidrome']]
+      policy: one_factor
+    # Uptime Kuma (scripts/sso-kuma.sh): admins only. Status pages, badges and pushes never reach
+    # Authelia: NPM sends them straight to Kuma.
+    - domain: monitor.mody.cloud
+      subject: group:admins
+      policy: two_factor
+    # Nginx Proxy Manager admin (scripts/sso-npm.sh): admins only; NPM's own login comes after.
+    - domain: npm.mody.cloud
+      subject: group:admins
+      policy: two_factor
+    # Akaunting (scripts/sso-akaunting.sh): admins only; Akaunting's own login comes after.
+    - domain: crm.mody.es
+      subject: group:admins
+      policy: two_factor
+    # converter.mody.es (scrapper project, deploy/setup-proxy.sh): per-user read and write.
+    # converter-write (and admins) may change things; converter-read only GET/HEAD, so its
+    # POST/PUT fall through to the deny below. The app checks Remote-Groups as well.
+    - domain: converter.mody.es
+      subject: group:admins
+      policy: two_factor
+    - domain: converter.mody.es
+      subject: group:converter-write
+      policy: one_factor
+    - domain: converter.mody.es
+      methods: [GET, HEAD, OPTIONS]
+      subject: group:converter-read
+      policy: one_factor
+    - domain: ['*.mody.es', '*.mody.cloud', '*.phycticio.com']
+      policy: deny
+
+session:
+  inactivity: 2h
+  expiration: 12h
+  remember_me: 1M
+  cookies:
+    - domain: mody.es
+      authelia_url: https://auth.mody.es
+      default_redirection_url: https://berlina.mody.es
+    - domain: mody.cloud
+      authelia_url: https://auth.mody.cloud
+    - domain: phycticio.com
+      authelia_url: https://auth.phycticio.com
+
+regulation:
+  max_retries: 5
+  find_time: 10m
+  ban_time: 30m
+
+storage:
+  local:
+    path: /config/data/db.sqlite3
+
+notifier:
+  # Brevo SMTP relay (replaced the filesystem notifier on 2026-11-30) so users get the
+  # identity-verification email needed to register TOTP / passkeys. Credentials are files in /secrets.
+  smtp:
+    address: submission://smtp-relay.brevo.com:587
+    username: {{ secret "/secrets/brevo.username" | msquote }}
+    password: {{ secret "/secrets/brevo.password" | msquote }}
+    sender: "Berlina <berlina@mody.es>"
+    identifier: auth.mody.es
+
+identity_providers:
+  oidc:
+    jwks:
+      - key_id: berlina-rs256
+        algorithm: RS256
+        use: sig
+        key: {{ secret "/secrets/oidc-jwks-rsa.pem" | mindent 10 "|" | msquote }}
+    authorization_policies:
+      # Admins always need a second factor. Everyone else may log in with a password only.
+      admins_2fa:
+        default_policy: one_factor
+        rules:
+          - policy: two_factor
+            subject: group:admins
+      # Charlie: only Berlina's people (admins with a second factor, family with a password).
+      # Charlie creates an account for anyone the login service lets through, so this is the gate.
+      charlie:
+        default_policy: deny
+        rules:
+          - policy: two_factor
+            subject: group:admins
+          - policy: one_factor
+            subject: group:family
+          - policy: one_factor
+            subject: group:charlie
+      # Immich: admins with a second factor, family with a password; the charlie group never.
+      # Immich only lets in accounts that already exist there (auto-register is off), linked by email.
+      immich:
+        default_policy: deny
+        rules:
+          - policy: two_factor
+            subject: group:admins
+          - policy: one_factor
+            subject: group:family
+      # Jellyfin: admins with a second factor; family and the jellyfin group with a password.
+      # The plugin would create a Jellyfin account for anyone let through, so this policy (and the
+      # plugin's own groups check) is the gate.
+      jellyfin:
+        default_policy: deny
+        rules:
+          - policy: two_factor
+            subject: group:admins
+          - policy: one_factor
+            subject: group:family
+          - policy: one_factor
+            subject: group:jellyfin
+    clients:
+      - client_id: berlina
+        client_name: Berlina
+        client_secret: {{ secret "/secrets/oidc-client-berlina.digest" | msquote }}
+        public: false
+        authorization_policy: admins_2fa
+        consent_mode: implicit
+        require_pkce: true
+        pkce_challenge_method: S256
+        redirect_uris:
+          - https://berlina.mody.es/auth/callback
+        scopes: [openid, profile, email, groups]
+        response_types: [code]
+        grant_types: [authorization_code]
+        token_endpoint_auth_method: client_secret_basic
+      - client_id: charlie
+        client_name: Charlie
+        client_secret: {{ secret "/secrets/oidc-client-charlie.digest" | msquote }}
+        public: false
+        authorization_policy: charlie
+        consent_mode: implicit
+        require_pkce: true
+        pkce_challenge_method: S256
+        redirect_uris:
+          - https://charlie.mody.cloud/oauth/openid/callback
+        scopes: [openid, profile, email]
+        response_types: [code]
+        grant_types: [authorization_code]
+        token_endpoint_auth_method: client_secret_post   # openid-client 6 (LibreChat) default
+      - client_id: immich
+        client_name: Immich
+        client_secret: {{ secret "/secrets/oidc-client-immich.digest" | msquote }}
+        public: false
+        authorization_policy: immich
+        consent_mode: implicit
+        require_pkce: true             # Immich 3 always sends S256 and refuses a callback without it
+        pkce_challenge_method: S256
+        redirect_uris:
+          - https://photos.mody.cloud/auth/login       # web login
+          - https://photos.mody.cloud/user-settings    # web "link to OAuth" in account settings
+          - app.immich:///oauth-callback               # the iOS and Android apps
+        scopes: [openid, profile, email]
+        response_types: [code]
+        grant_types: [authorization_code]
+        token_endpoint_auth_method: client_secret_post   # Immich's default
+      - client_id: jellyfin
+        client_name: Jellyfin
+        client_secret: {{ secret "/secrets/oidc-client-jellyfin.digest" | msquote }}
+        public: false
+        authorization_policy: jellyfin
+        consent_mode: implicit
+        require_pkce: true             # IdentityModel.OidcClient (the SSO plugin) always sends S256
+        pkce_challenge_method: S256
+        redirect_uris:                 # both Jellyfin hostnames; "r" is the plugin's old path, still used when linking
+          - https://video.mody.cloud/sso/OID/redirect/berlina
+          - https://video.mody.cloud/sso/OID/r/berlina
+          - https://stream.phycticio.com/sso/OID/redirect/berlina
+          - https://stream.phycticio.com/sso/OID/r/berlina
+        scopes: [openid, profile, email, groups]
+        response_types: [code]
+        grant_types: [authorization_code]
+        token_endpoint_auth_method: client_secret_post   # IdentityModel's default (PostBody)
