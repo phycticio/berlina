@@ -110,6 +110,7 @@ The **Files** page shows the drives a person can open (`drives` in `berlina.yaml
 What you can do:
 - **Browse** in a list or grid, sort, and filter a folder. Photos get thumbnails in the grid and open in a full-screen viewer (see Photos below).
 - **Download** a file (resumable: HTTP ranges) or a **folder as a zip**, streamed as it is made (files are stored, not compressed).
+  - **Several chosen items** (2 or more ticked, files and folders mixed) download as **one zip** named after the folder they are in, or after the drive at its top (added 2026-12-02). The list can be too long for a URL, so the page posts it to `POST /api/files/zip` and gets a ticket. The browser then downloads `GET /api/files/zip/<ticket>`. A ticket lasts 10 minutes, only works for the person who asked for it, is checked against their access when it is made and again when it is used, and is kept in memory, so a restart ends it. At most 10,000 chosen items. The audit log shows `file.download-zip` with the target `<n> items`.
 - **Upload** files or whole folders, or drop them on the page. Uploads use tus in 50 MB chunks (Cloudflare refuses bodies over 100 MB) and survive dropped connections. An upload stopped by closing the tab resumes when the same file is added to the same folder again.
   - Berlina **refuses an upload or copy that would leave less than 20 GB free**, counting uploads still in progress.
   - Progress shows in a **drawer at the bottom right of every page** (added 2026-12-01):

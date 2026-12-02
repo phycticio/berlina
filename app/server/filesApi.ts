@@ -6,7 +6,7 @@ import { db } from './db.ts';
 import { PolicyError, loadPolicy, setPolicyFolder } from './filePolicy.ts';
 import { deletionStatus, listFolder, listTrash, queueDeletion, type DeletionJob, makeFolder, moveItems, readText, renameItem, restoreItem, trashItems, writeText } from './fileOps.ts';
 import { FileError, cleanRel, getRoot, nameOf, openItem, policyNames, rootsFor, ruleKey, rulesFor } from './files.ts';
-import { cancelJob, disposition, listJobs, sendFile, startCopy } from './fileTransfer.ts';
+import { cancelJob, disposition, listJobs, prepareZip, sendFile, sendPreparedZip, startCopy } from './fileTransfer.ts';
 import { clientIp, requireAdmin } from './http.ts';
 import { getPreview, versionOf } from './previews.ts';
 import { registerTus } from './tus.ts';
@@ -69,6 +69,16 @@ export function registerFilesApi(api: FastifyInstance): void {
     const q = req.query as { root?: string; p?: string; inline?: string };
     return act(req, reply, null, '', {}, () => sendFile(req, reply, req.user!, getRoot(q.root), queryPath(q.p), q.inline === '1'));
   });
+
+  // Several chosen items as one zip: post the list, then download the returned URL (see prepareZip).
+  api.post('/files/zip', { bodyLimit: 4 * 1024 * 1024 }, async (req, reply) => {
+    const b = (req.body ?? {}) as Body;
+    return act(req, reply, null, '', {}, () => prepareZip(req.user!, getRoot(b.root), b.folder, b.names));
+  });
+
+  api.get('/files/zip/:id', async (req, reply) =>
+    act(req, reply, null, '', {}, () => sendPreparedZip(req, reply, req.user!, getRoot, (req.params as { id: string }).id)),
+  );
 
   // Photo copies (previews.ts): size=thumb (grid), web (viewer, and the light download with download=1) or info
   // (camera details). Anyone who can download the photo can have its copies. `v` is the file's size and time as

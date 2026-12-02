@@ -202,6 +202,26 @@ export function Files({ me }: { me: Me }) {
     setSelected(next);
   }
 
+  const chosenReadable = chosen.length > 0 && chosen.every((e) => e.access === 'read' || e.access === 'write');
+
+  // Several items: the list goes in a POST (it can be too long for a URL), then the browser downloads the zip.
+  async function zipChosen() {
+    const names = chosen.map((e) => e.name);
+    try {
+      setError('');
+      const { url } = await api<{ url: string }>('/api/files/zip', { method: 'POST', body: { root, folder: path, names } });
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = '';
+      document.body.append(a);
+      a.click();
+      a.remove();
+      flash(`Downloading ${names.length} items as one zip…`);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
   function trashChosen() {
     const names = chosen.map((e) => e.name);
     setConfirm({
@@ -361,6 +381,11 @@ export function Files({ me }: { me: Me }) {
               {chosen[0]!.type === 'dir' ? 'Download as zip' : 'Download'}
             </a>
           )}
+          {chosen.length > 1 && chosenReadable && (
+            <button className="ghost" onClick={() => void zipChosen()}>
+              Download as zip
+            </button>
+          )}
           {chosen.length === 1 && chosenWritable && (
             <button className="ghost" onClick={() => setModal({ kind: 'rename', entry: chosen[0]! })}>
               Rename
@@ -371,7 +396,7 @@ export function Files({ me }: { me: Me }) {
               Copy or move
             </button>
           )}
-          {chosen.every((e) => e.access === 'read' || e.access === 'write') && (
+          {chosenReadable && (
             <button className="ghost" onClick={() => setModal({ kind: 'share-link', entries: chosen })}>
               Share link
             </button>

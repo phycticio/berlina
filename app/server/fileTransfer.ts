@@ -341,3 +341,54 @@ async function copyOne(f: WalkFile, to: string, job: Job & { cancel: AbortContro
 }
 
 const gb = (n: number) => `${(n / 1024 ** 3).toFixed(1)} GB`;
+
+// ---------------------------------------------------------------- several items as one zip
+
+/**
+ * A chosen set of items can be too long for a URL (a whole folder of photos), so the web app first posts the
+ * list here and gets a short-lived ticket, then downloads `/api/files/zip/<ticket>` like any other file. The
+ * ticket only works for the same person; access is checked when it is made and again when it is used.
+ */
+interface ZipTicket {
+  username: string;
+  root: string;
+  folder: string;
+  names: string[];
+  expires: number;
+}
+
+const TICKET_MS = 10 * 60 * 1000;
+export const MAX_ZIP_ITEMS = 10_000;
+const tickets = new Map<string, ZipTicket>();
+
+function selection(viewer: Viewer, root: Root, folder: string, names: string[]) {
+  return Promise.all(names.map(async (n) => ({ viewer, root, item: await openItem(viewer, root, joinRel(folder, n), 'read'), as: n })));
+}
+
+function cleanNames(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0) throw new FileError('Choose something to download.');
+  if (value.length > MAX_ZIP_ITEMS) throw new FileError(`A zip can hold at most ${MAX_ZIP_ITEMS.toLocaleString('en')} chosen items. Choose their folder instead.`);
+  const names = [...new Set(value.map((n) => (typeof n === 'string' ? n : '')))];
+  for (const n of names) if (!n || n === '.' || n === '..' || n.includes('/') || n.includes('\0')) throw new FileError('That name is not valid.');
+  return names;
+}
+
+export async function prepareZip(viewer: Viewer, root: Root, folderValue: unknown, namesValue: unknown) {
+  const folder = (await openItem(viewer, root, folderValue ?? '', 'list')).rel;
+  const names = cleanNames(namesValue);
+  await selection(viewer, root, folder, names);
+  const now = Date.now();
+  for (const [id, t] of tickets) if (t.expires < now) tickets.delete(id);
+  const id = randomBytes(18).toString('base64url');
+  tickets.set(id, { username: viewer.username, root: root.id, folder, names, expires: now + TICKET_MS });
+  return { url: `/api/files/zip/${id}`, items: names.length };
+}
+
+export async function sendPreparedZip(req: FastifyRequest, reply: FastifyReply, viewer: Viewer, roots: (id: string) => Root, id: string) {
+  const t = tickets.get(id);
+  if (!t || t.expires < Date.now() || t.username !== viewer.username) throw new FileError('This download link has expired. Choose the items again.', 404);
+  const root = roots(t.root);
+  const parts = await selection(viewer, root, t.folder, t.names);
+  const name = parts.length === 1 ? parts[0]!.as.replace(/\.[^.]+$/, '') || parts[0]!.as : t.folder ? nameOf(t.folder) : root.name;
+  return sendZip(req, reply, name, parts, { actor: viewer.username, details: { root: root.id, folder: t.folder } });
+}
