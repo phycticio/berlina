@@ -245,7 +245,7 @@ export function Containers() {
           Refresh
         </button>
       </div>
-      <p className="muted lead">Everything running in Docker on home.local. Updates every 10 seconds; the small lines are the last 15 minutes.</p>
+      <p className="muted lead">Everything running in Docker on the server. Updates every 10 seconds; the small lines are the last 15 minutes.</p>
 
       {containers && (
         <div className="stat-row">

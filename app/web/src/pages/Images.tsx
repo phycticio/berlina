@@ -93,7 +93,7 @@ export function Images() {
           Refresh
         </button>
       </div>
-      <p className="muted lead">Docker images on home.local and the disk they use inside the Colima VM.</p>
+      <p className="muted lead">Docker images on the server and the disk they use inside the Colima VM.</p>
 
       {df && (
         <div className="stat-row">

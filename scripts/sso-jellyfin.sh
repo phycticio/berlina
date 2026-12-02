@@ -1,9 +1,9 @@
 #!/bin/bash
 # Turns on "Sign in with Berlina" in Jellyfin (Jellyfin.app 10.10.7 at video.mody.cloud and stream.phycticio.com).
-# Run on home.local:
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/sso-jellyfin.sh           apply
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/sso-jellyfin.sh --force   restart Jellyfin even if someone is watching
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/sso-jellyfin.sh --undo    remove the provider and the button
+# Run on the server:
+#   bash <project_dir>/scripts/sso-jellyfin.sh           apply
+#   bash <project_dir>/scripts/sso-jellyfin.sh --force   restart Jellyfin even if someone is watching
+#   bash <project_dir>/scripts/sso-jellyfin.sh --undo    remove the provider and the button
 #
 # What it does:
 # 1. Installs the SSO-Auth plugin by 9p4 (3.5.2.4, the last one built for Jellyfin 10.9/10.10; zip
@@ -18,12 +18,14 @@
 # To call Jellyfin's API it adds a temporary API key to Jellyfin's database and removes it again when
 # the script ends, whatever happens. The key and the client secret are never printed.
 set -euo pipefail
+. "$(dirname "$0")/lib/config.sh"
+config_need BERLINA_SECRETS APP_CHARLIE_CONTROL APP_JELLYFIN_DATA
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
-J="$HOME/Library/Application Support/jellyfin"
+J="$APP_JELLYFIN_DATA"
 DB="$J/data/jellyfin.db"
 JF=http://127.0.0.1:8096
-SECRET_FILE="$HOME/berlina-control/secrets/jellyfin/oidc-client-jellyfin.secret"
-CONTROL="$HOME/charlie-control/jellyfin"
+SECRET_FILE="$BERLINA_SECRETS/jellyfin/oidc-client-jellyfin.secret"
+CONTROL="$APP_CHARLIE_CONTROL/jellyfin"
 PLUGIN_VERSION=3.5.2.4
 PLUGIN_URL="https://github.com/9p4/jellyfin-plugin-sso/releases/download/v$PLUGIN_VERSION/sso-authentication_$PLUGIN_VERSION.zip"
 PLUGIN_MD5=e325bcf4c60c5cae3e0cd4614faae07a   # from the plugin's release manifest

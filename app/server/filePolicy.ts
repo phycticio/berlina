@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, readFileSync, renameSync, statSync, writeFile
 import { basename, dirname, join } from 'node:path';
 
 /**
- * Charlie's Elements policy (~/charlie-control/elements/policy/policy.json), which Berlina reads and edits.
+ * Charlie's Elements policy (apps.charlie_control in berlina.yaml, then elements/policy/policy.json; mounted at /elements-policy), which Berlina reads and edits.
  * The parsing below follows Charlie's local/elements-mcp/policy.mjs, so Berlina never writes a file that
  * Charlie would reject (Charlie keeps the previous policy in force if a new one is invalid).
  *

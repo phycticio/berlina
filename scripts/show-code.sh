@@ -2,7 +2,7 @@
 # Prints the latest one-time code from the login service: who it is for, how old it is, and the
 # code. Nothing else, and no links. (The raw notification also contains a link that CANCELS the code.)
 # Admins who can log in see the same thing on Berlina's People page; this is for the first admin.
-#   ssh home.local bash /Volumes/Extreme/berlina.mody.es/scripts/show-code.sh
+#   ssh <server.ssh> bash <project_dir>/scripts/show-code.sh
 set -euo pipefail
 export PATH="/Applications/Docker.app/Contents/Resources/bin:/opt/homebrew/bin:$PATH"
 cd "$(dirname "$0")/.."

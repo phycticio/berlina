@@ -92,5 +92,5 @@ Only apps we write ourselves can enforce exactly what we want. Third-party apps 
 
 The server copy is sometimes edited directly, and `scripts/deploy.sh` rsyncs with `--delete`. Before deploying:
 
-- diff local against `/Volumes/Extreme/berlina.mody.es` (`rsync -an --delete --itemize-changes` with the deploy's excludes);
+- diff local against `<project_dir>` (`rsync -an --delete --itemize-changes` with the deploy's excludes);
 - merge any server-only changes first.

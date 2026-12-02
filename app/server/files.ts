@@ -37,19 +37,36 @@ export interface Root {
   usesPolicy: boolean;
 }
 
-const ROOTS: Array<Omit<Root, 'dir'>> = [
-  { id: 'movies', name: 'Movies', writable: true, usesPolicy: false },
-  { id: 'elements', name: 'Elements', writable: true, usesPolicy: true },
-  { id: 'mariana', name: 'Mariana', writable: false, usesPolicy: false },
-  { id: 'extreme', name: 'Extreme', writable: false, usesPolicy: false },
-];
+let rootsCache: { raw: string; roots: Array<Omit<Root, 'dir'>> } | null = null;
+
+/**
+ * The drives, in order, from BERLINA_DRIVES: a JSON list of {id, name, writable, usesPolicy} that
+ * scripts/config.mjs writes from `drives` in berlina.yaml. Each drive is mounted at <BERLINA_FILES_DIR>/<id>.
+ * A malformed list is an error (the request fails) rather than a silently different set of drives.
+ */
+function configuredRoots(): Array<Omit<Root, 'dir'>> {
+  const raw = process.env.BERLINA_DRIVES ?? '[]';
+  if (rootsCache?.raw === raw) return rootsCache.roots;
+  const list: unknown = JSON.parse(raw);
+  if (!Array.isArray(list)) throw new Error('BERLINA_DRIVES must be a JSON list');
+  const seen = new Set<string>();
+  const roots = list.map((d, i) => {
+    const { id, name, writable, usesPolicy } = (d ?? {}) as Record<string, unknown>;
+    if (typeof id !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(id) || seen.has(id)) throw new Error(`BERLINA_DRIVES[${i}]: bad or repeated id`);
+    if (typeof name !== 'string' || !name) throw new Error(`BERLINA_DRIVES[${i}]: missing name`);
+    seen.add(id);
+    return { id, name, writable: writable === true, usesPolicy: usesPolicy === true };
+  });
+  rootsCache = { raw, roots };
+  return roots;
+}
 
 export function filesDir(): string {
   return process.env.BERLINA_FILES_DIR ?? '/files';
 }
 
 export function allRoots(): Root[] {
-  return ROOTS.map((r) => ({ ...r, dir: join(filesDir(), r.id) }));
+  return configuredRoots().map((r) => ({ ...r, dir: join(filesDir(), r.id) }));
 }
 
 export function getRoot(id: unknown): Root {

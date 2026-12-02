@@ -1,17 +1,17 @@
 #!/bin/bash
 # Puts Berlina's login in front of Akaunting (crm.mody.es) and closes Akaunting's port 8080 to the LAN.
 # Akaunting's own login stays, so you log in twice: Berlina (admins, second factor), then Akaunting.
-# Run on home.local:
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/sso-akaunting.sh          apply (Akaunting down ~10-20 s, Kuma ~40 s)
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/sso-akaunting.sh --undo   as before: no Berlina login, port 8080 open to the LAN
+# Run on the server:
+#   bash <project_dir>/scripts/sso-akaunting.sh          apply (Akaunting down ~10-20 s, Kuma ~40 s)
+#   bash <project_dir>/scripts/sso-akaunting.sh --undo   as before: no Berlina login, port 8080 open to the LAN
 #
 # What it does:
 # 1. NPM host crm.mody.es: every path goes through Authelia first (forward-auth, admins only, 2FA). Nothing
 #    is exempt: Charlie's Akaunting MCP talks to http://host.docker.internal:8080 directly (never through
 #    NPM), and the NPM logs since October show no customer portal, signed-invoice or API use from outside
-#    (only scanners). Old host settings saved in ~/berlina-control/backups/npm-host-crm.json.
+#    (only scanners). Old host settings saved in <control_dir>/backups/npm-host-crm.json.
 # 2. Port 8080 was published on every interface, so anyone on the home Wi-Fi reached Akaunting without
-#    Berlina. It is now on 127.0.0.1 only (~/web/akaunting/compose.yml, backup
+#    Berlina. It is now on 127.0.0.1 only (apps.akaunting/compose.yml, backup
 #    compose.yml.before-berlina-akaunting) and the Akaunting container is recreated (the database is not).
 #    NPM and the MCP keep reaching it at host.docker.internal:8080.
 # 3. Kuma's "Akaunting" monitor checked https://crm.mody.es, which now ends on Berlina's login page. It
@@ -23,12 +23,14 @@
 # User-Agent, and every container that goes through host.docker.internal:8080 (the MCP too) arrives from
 # the same address (172.28.0.1). Always send a User-Agent.
 set -euo pipefail
+. "$(dirname "$0")/lib/config.sh"
+config_need BERLINA_SECRETS BERLINA_CONTROL APP_UPTIME_KUMA APP_AKAUNTING
 export PATH="/Applications/Docker.app/Contents/Resources/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-KUMA=/Users/javo/web/uptime-kuma
-AKDIR=/Users/javo/web/akaunting
+KUMA="$APP_UPTIME_KUMA"
+AKDIR="$APP_AKAUNTING"
 NPM_URL=http://127.0.0.1:81
-CREDS="$HOME/berlina-control/secrets/npm/credentials.json"
-SAVED="$HOME/berlina-control/backups/npm-host-crm.json"
+CREDS="$BERLINA_SECRETS/npm/credentials.json"
+SAVED="$BERLINA_CONTROL/backups/npm-host-crm.json"
 DOMAIN=crm.mody.es
 UA="berlina-sso-akaunting"
 OLD_MONITOR_URL=https://crm.mody.es

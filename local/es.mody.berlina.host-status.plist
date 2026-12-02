@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Berlina (berlina.mody.es): writes drive and host status every 5 minutes. Read-only.
-     Installed by scripts/install-host-jobs.sh; __HOME__ is replaced with the home folder. -->
+     Installed by scripts/install-host-jobs.sh, which fills in the __NAMES__ from berlina.yaml (.config.env). -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
@@ -10,7 +10,13 @@
   <array>
     <string>/usr/bin/python3</string>
     <string>-I</string>
-    <string>__HOME__/berlina-control/bin/host-status.py</string>
+    <string>__CONTROL__/bin/host-status.py</string>
+    <string>--out</string>
+    <string>__CONTROL__/status/host.json</string>
+    <string>--expect</string>
+    <string>__EXPECT__</string>
+    <string>--jellyfin-status</string>
+    <string>__JELLYFIN_STATUS__</string>
   </array>
   <key>StartInterval</key>
   <integer>300</integer>
@@ -21,8 +27,8 @@
   <key>LowPriorityIO</key>
   <true/>
   <key>StandardOutPath</key>
-  <string>__HOME__/berlina-control/logs/host-status.log</string>
+  <string>__CONTROL__/logs/host-status.log</string>
   <key>StandardErrorPath</key>
-  <string>__HOME__/berlina-control/logs/host-status.log</string>
+  <string>__CONTROL__/logs/host-status.log</string>
 </dict>
 </plist>

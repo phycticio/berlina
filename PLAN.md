@@ -1,6 +1,6 @@
 # Berlina: plan
 
-Berlina is a single web app at **https://berlina.mody.es** for managing the home server (`home.local`). It shows containers, images, drives and files, and it is the single sign-on (SSO) for the home apps.
+Berlina is a single web app at **https://berlina.mody.es** for managing the home server. It shows containers, images, drives and files, and it is the single sign-on (SSO) for the home apps.
 
 Written on 2026-11-25 from the live server state.
 
@@ -10,11 +10,11 @@ Written on 2026-11-25 from the live server state.
 |---|---|
 | SSO engine | **Authelia** runs inside Berlina's compose project and handles OIDC, forward-auth, 2FA/passkeys and brute-force bans. Berlina is the portal, the app launcher and the user admin. |
 | Users | The admin and family members. Family members see only the apps and drive folders they are granted. |
-| Writable drives | `/Volumes/Movies` and `/Volumes/Elements` |
-| Read-only drives | `/Volumes/Mariana` (to be added to Colima as read-only) and `/Volumes/Extreme`. Both are shown in the file manager and on the drives page. |
+| Writable drives | Two external drives (now `drives` with `writable: true` in `berlina.yaml`) |
+| Read-only drives | Two more (one still to be added to Colima as read-only). Both are shown in the file manager and on the drives page. |
 | Email | **None, by decision (2026-11-26): nothing connects to Infomaniak or any mail provider.** Authelia writes one-time codes to a file, and admins see the latest one on Berlina's People page. The main admin's email is only their login and identity. |
 | Navidrome | Keeps **music.phycticio.com** (decided 2026-11-26). The `music.mody.cloud` NPM host goes away in the Navidrome SSO step. |
-| Elements access | Berlina becomes the editor of `~/charlie-control/elements/policy/policy.json`, so one set of folder rules serves both Berlina and Charlie |
+| Elements access | Berlina becomes the editor of `<apps.charlie_control>/elements/policy/policy.json`, so one set of folder rules serves both Berlina and Charlie |
 | Certificates | `berlina.mody.es` and `auth.mody.es` get a Let's Encrypt certificate through a Cloudflare DNS challenge. `auth.mody.cloud` uses wildcard certificate #30. `auth.phycticio.com` uses HTTP-01. |
 | SSO apps | Charlie and Immich (native OIDC), Jellyfin (plugin), Navidrome (header auth), and Uptime Kuma, NPM admin and Akaunting behind a forward-auth gate |
 
@@ -22,16 +22,16 @@ Written on 2026-11-25 from the live server state.
 
 - Docker runs in **Colima** (vz, virtiofs, 4 CPUs, 10 GB RAM, 80 GB disk). There are 66 containers, and NPM (`proxy_app`, 2.17.0) is the only thing listening on 80/443.
 - **Colima mounts:**
-  - `~` and `/Volumes/Extreme` are writable.
-  - `/Volumes/Movies` and `/Volumes/Elements` are **read-only**.
-  - `/Volumes/Mariana` is **not mounted**.
+  - the home folder and the SSD are writable.
+  - the two drives Berlina should change are **read-only**.
+  - one read-only drive is **not mounted**.
 - **Jellyfin** is the macOS app (10.10.7, `127.0.0.1:8096`), not a container. It's served at video.mody.cloud and stream.phycticio.com.
 - **Navidrome** 0.64.2 runs as a container on `:4533` and is served at music.mody.cloud and music.phycticio.com. It has no OIDC.
 - **Charlie** (LibreChat) supports OpenID, which isn't set up yet (`OPENID_ISSUER` is empty). **Immich** (photos.mody.cloud) supports OAuth.
 - Domains: `mody.es`, `mody.cloud` and `phycticio.com` all go Cloudflare → NPM. Apps live on all three domains, so a single cookie domain can't cover them.
 - `smartctl` isn't installed. macOS also can't read SMART data from most **USB** drives (Movies, Elements, Mariana and Extreme are all external).
 - **Movies is 95% full** (191 GB free).
-- Charlie's Elements agent already has a per-person folder policy (`~/charlie-control/elements/policy/policy.json`):
+- Charlie's Elements agent already has a per-person folder policy (`<apps.charlie_control>/elements/policy/policy.json`):
 
   | Folders | Who |
   |---|---|
@@ -55,15 +55,14 @@ flowchart LR
   B -->|writes users file| A
   B --> DB[(SQLite: users, grants, audit)]
   B --> SP[berlina_socket_proxy<br/>regex allowlist] --> D[(Docker in Colima)]
-  B -->|ro| ST[~/berlina-control/status/*.json]
+  B -->|ro| ST[<control_dir>/status/*.json]
   HJ[launchd es.mody.berlina.host-status] --> ST
-  B -->|rw| V1[/Volumes/Movies]
-  B -->|rw| V2[/Volumes/Elements]
+  B -->|rw| V1[writable drives]
   NPM -->|OIDC apps| APPS[Charlie, Immich, Jellyfin]
   NPM -->|forward-auth| GATED[Navidrome web, Kuma, NPM admin, Akaunting]
 ```
 
-### Containers (compose project `berlina`, at `/Volumes/Extreme/berlina.mody.es`)
+### Containers (compose project `berlina`, at `<project_dir>`)
 
 | Service | Container | Role |
 |---|---|---|
@@ -122,10 +121,10 @@ NPM reaches both services through `host.docker.internal`, the same way it reache
 
 ### 3. Drives and host (admin)
 
-- A launchd job, `es.mody.berlina.host-status`, writes JSON to `~/berlina-control/status/` every 5 minutes. It collects:
+- A launchd job, `es.mody.berlina.host-status`, writes JSON to `<control_dir>/status/` every 5 minutes. It collects:
   - for each `/Volumes/*`: mounted or not, size, used and free (with a warning above 90%), filesystem, device, and the `diskutil` SMART status (shown honestly as "not available over USB" when that's the case);
   - the internal disk, uptime, load, memory and swap, battery health and cycle count (it's a MacBook Air), and the Colima status;
-  - the Jellyfin.app status (reusing `~/charlie-control` jellyfin status if present), and the last exit codes of the `cloud.mody.charlie.*` and `local.*` launchd jobs.
+  - the Jellyfin.app status (reusing `<apps.charlie_control>` jellyfin status if present), and the last exit codes of the `cloud.mody.charlie.*` and `local.*` launchd jobs.
 - Optional: `brew install smartmontools` to get SMART data for the internal disk.
 - There is no new listening port on the Mac. The container only reads the status files (mounted read-only).
 - **Known limit:** Berlina lives on the Extreme SSD and in Colima. If the SSD is missing after a reboot (as on 2026-11-22), Berlina is down too and can't report it. Uptime Kuma and SSH remain the fallback.
@@ -189,11 +188,11 @@ Every forward-auth host gets the same NPM "Advanced" snippet (`auth_request` to 
 
 ## Code and deployment
 
-- Source: a new git repo at `~/berlina` on this Mac.
-- Deploy: to `/Volumes/Extreme/berlina.mody.es` on home.local. Images are built there (`berlina-app:<version>`), like Charlie's MCP images.
-- Layout: `app/` (API and web), `authelia/` (config template), `npm/` (snippets and scripts), `local/` (launchd job sources, deployed to `~/berlina-control/bin`), and `README.md`.
+- Source: a new git repo on the Mac.
+- Deploy: to `<project_dir>` on the server. Images are built there (`berlina-app:<version>`), like Charlie's MCP images.
+- Layout: `app/` (API and web), `authelia/` (config template), `npm/` (snippets and scripts), `local/` (launchd job sources, deployed to `<control_dir>/bin`), and `README.md`.
 - SQLite databases (Berlina's and Authelia's) and the generated Authelia users file live in Docker named volumes on the Colima disk, not on the virtiofs-shared SSD.
-- Secrets live in `.env` and `~/berlina-control/secrets/` (OIDC client secrets, the Authelia JWKS key, session and storage keys) and never go in git.
+- Secrets live in `<control_dir>/secrets/` (OIDC client secrets, the Authelia JWKS key, session and storage keys) and never go in git.
 - Expected RAM: about 30 MB for Authelia, 120 MB for Berlina and 15 MB for the socket proxy.
 
 ## Decided on 2026-11-26

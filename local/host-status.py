@@ -1,11 +1,16 @@
 #!/usr/bin/python3
-"""Writes ~/berlina-control/status/host.json for Berlina's drives and host page.
+"""Writes <control_dir>/status/host.json for Berlina's drives and host page.
 
 Run by launchd (es.mody.berlina.host-status) every 5 minutes. Read-only: it only looks at the
 Mac (df, diskutil, sysctl, pmset, colima, launchctl) and changes nothing. Berlina's container
 reads the file through a read-only mount, so no port is opened on the Mac.
-Source: ~/berlina/local/host-status.py; deployed to ~/berlina-control/bin/.
+Source: local/host-status.py; scripts/install-host-jobs.sh copies it to <control_dir>/bin/ and passes the
+settings from berlina.yaml as arguments:
+  --out FILE              where to write the status (<control_dir>/status/host.json)
+  --expect A,B            drives under /Volumes that should be mounted (from the paths in berlina.yaml)
+  --jellyfin-status FILE  Charlie's Jellyfin status file, if Charlie runs here
 """
+import argparse
 import json
 import os
 import plistlib
@@ -17,12 +22,17 @@ import time
 from datetime import datetime, timezone
 
 HOME = os.path.expanduser('~')
-OUT = os.path.join(HOME, 'berlina-control', 'status', 'host.json')
+_args = argparse.ArgumentParser(description='Write host status for Berlina')
+_args.add_argument('--out', required=True)
+_args.add_argument('--expect', default='')
+_args.add_argument('--jellyfin-status', default='')
+ARGS = _args.parse_args()
+OUT = ARGS.out
 INTERVAL = 300
-EXPECTED_VOLUMES = ['Movies', 'Elements', 'Mariana', 'Extreme']
+EXPECTED_VOLUMES = [n for n in ARGS.expect.split(',') if n]
 JOB_PREFIXES = ('cloud.mody.charlie.', 'es.mody.berlina.', 'local.')
 COLIMA_YAML = os.path.join(HOME, '.colima', 'default', 'colima.yaml')
-JELLYFIN_STATUS = os.path.join(HOME, 'charlie-control', 'jellyfin', 'status', 'status.json')
+JELLYFIN_STATUS = ARGS.jellyfin_status
 ENV = dict(os.environ, PATH='/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin')
 
 errors = []
@@ -217,6 +227,8 @@ def colima_info():
 
 def jellyfin_info():
     try:
+        if not JELLYFIN_STATUS:
+            return None
         with open(JELLYFIN_STATUS) as f:
             return json.load(f)
     except (OSError, ValueError):

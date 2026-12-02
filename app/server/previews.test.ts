@@ -14,6 +14,12 @@ const base = mkdtempSync(join(tmpdir(), 'berlina-previews-'));
 const files = join(base, 'files');
 const cache = join(base, 'previews');
 process.env.BERLINA_FILES_DIR = files;
+process.env.BERLINA_DRIVES = JSON.stringify([   // what scripts/config.mjs writes from berlina.yaml
+  { id: 'movies', name: 'Movies', writable: true, usesPolicy: false },
+  { id: 'elements', name: 'Elements', writable: true, usesPolicy: true },
+  { id: 'mariana', name: 'Mariana', writable: false, usesPolicy: false },
+  { id: 'extreme', name: 'Extreme', writable: false, usesPolicy: false },
+]);
 process.env.BERLINA_PREVIEW_DIR = cache;
 process.env.BERLINA_ELEMENTS_POLICY = join(base, 'policy.json');
 process.env.BERLINA_AUTHELIA_USERS_FILE = join(base, 'users.yml');

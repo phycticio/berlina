@@ -6,16 +6,27 @@ Berlina is the home server's portal and single sign-on (SSO). Steps 1–4 of [PL
 
 | | |
 |---|---|
-| Host | `home.local`, compose project `berlina` in `/Volumes/Extreme/berlina.mody.es` |
+| Host | The server in `berlina.yaml` (`server.ssh`); compose project `berlina` in `<project_dir>` |
 | Public path | Cloudflare → NPM (`proxy_app`) → `host.docker.internal:8400` (`berlina_app`, loopback only) |
 | Login service | Authelia 4.39.20 (`berlina_authelia`, `127.0.0.1:9091`) at `auth.mody.es`, `auth.mody.cloud` and `auth.phycticio.com` |
 | NPM hosts | #26 berlina.mody.es, #27 auth.mody.es (cert #11, `*.mody.es`), #28 auth.mody.cloud (cert #30, `*.mody.cloud`), #29 auth.phycticio.com (cert #33, HTTP-01) |
 | People | The owner (`admins`) and a few family members and friends, each with only the groups they need. Who has which account is in `PRIVATE.md` (not in git). Login with the username or the email address. |
 | Groups | `admins`: everything, 2FA required. `family`: the home apps, and folders shared with them. App-only groups, combined as needed, with no drives and no other app: `charlie` (Charlie), `jellyfin` (Jellyfin), `navidrome` (Navidrome's web UI). Per-app read/write pairs, starting with `converter-read` and `converter-write` (converter.mody.es). The CLI sets them: `cli.ts set-groups <user> charlie,jellyfin`. |
 | OIDC issuer | `https://auth.mody.es`. Berlina is client `berlina`. |
-| Host state | `~/berlina-control/secrets/` (`authelia/` and `app/`, mode 600) |
-| Drives | `/Volumes/Movies` and `/Volumes/Elements` read-write; `/Volumes/Mariana` and `/Volumes/Extreme` read-only (at `/files/<drive>` in `berlina_app`) |
+| Host state | `<control_dir>/secrets/` (`authelia/` and `app/`, mode 600) |
+| Drives | `drives` in `berlina.yaml`, each at `/files/<id>` in `berlina_app`, read-write or read-only |
+| Settings | `berlina.yaml` (not in git): see Settings below |
 | Data | Docker volumes: `berlina_app_data` (SQLite: people, sessions, activity, folder rules, trash, uploads), `berlina_authelia_data` (Authelia's SQLite: 2FA devices, bans), `berlina_authelia_users` (the generated users file) |
+
+## Settings (`berlina.yaml`)
+
+Everything about *this* server (its ssh name, folders, drives, the preview cache and where the other apps live) is in `berlina.yaml`, which is not in git. `berlina.example.yaml` lists every key with an explanation; copy it to start.
+
+- `scripts/config.mjs` (Node, on the Mac) checks the file and writes two generated files, also not in git:
+  - `compose.override.yaml`: the host folders mounted into the containers (each drive at `/files/<id>`, read-only unless `writable: true`; the secrets; the host status; the preview cache; Charlie's Elements policy) and `BERLINA_DRIVES`, the drive list the app reads. Docker Compose merges it with `compose.yaml` on its own.
+  - `.config.env`: the same settings for the shell scripts, which load it through `scripts/lib/config.sh` and stop with a message when a setting they need is empty.
+- `scripts/deploy.sh` runs it first and copies all three files to the server. After changing `berlina.yaml`, deploy again.
+- In these docs, `<project_dir>` and `<control_dir>` mean `server.project_dir` and `server.control_dir`, and `<apps.npm>` and the like mean the folders under `apps`.
 
 ## How login works
 
@@ -33,7 +44,7 @@ Berlina is the home server's portal and single sign-on (SSO). Steps 1–4 of [PL
 
 Authelia has no colour settings (only `theme: auto|light|dark|grey|oled`), so NPM gives its pages Berlina's look:
 
-- `scripts/auth-theme.sh` (run on home.local after deploying Berlina; `--undo` restores Authelia's own look) adds a marked block to the advanced config of `auth.mody.es`, `auth.mody.cloud` and `auth.phycticio.com`. That block inserts `<link rel="stylesheet" href="/berlina-theme/theme.css">` before `</head>` (`sub_filter`) and proxies `/berlina-theme/*` to Berlina's `/auth-theme/*`. Authelia doesn't change or restart.
+- `scripts/auth-theme.sh` (run on the server after deploying Berlina; `--undo` restores Authelia's own look) adds a marked block to the advanced config of `auth.mody.es`, `auth.mody.cloud` and `auth.phycticio.com`. That block inserts `<link rel="stylesheet" href="/berlina-theme/theme.css">` before `</head>` (`sub_filter`) and proxies `/berlina-theme/*` to Berlina's `/auth-theme/*`. Authelia doesn't change or restart.
 - The files are in `app/web/public/auth-theme/`: `theme.css`, `logo.svg` and the Latin font files. Authelia's CSP allows styles, fonts and images from its own origin, which is why everything is served through the auth host.
 - The CSS targets Material UI's stable `Mui*` class names, never the generated `mui-xxxx` ones. After upgrading Authelia, open a sign-in page and check it still looks right.
 - `npm-setup.sh` clears the auth hosts' advanced config, so it runs `auth-theme.sh` again at the end.
@@ -88,14 +99,13 @@ The top bar has one **Docker** entry with tabs: Containers, Resources, Images, N
 
 ## Files (everyone)
 
-The **Files** page shows the drives a person can open. Admins see all four; everyone else sees only what is shared with them.
+The **Files** page shows the drives a person can open (`drives` in `berlina.yaml`). Admins see all of them; everyone else sees only what is shared with them. Below, "Elements" means the drive with `charlie_policy: true`.
 
-| Drive | In Berlina | Who can see what |
+| Drive setting | In Berlina | Who can see what |
 |---|---|---|
-| Movies | read-write | Admins; others only where shared in Berlina |
-| Elements | read-write | Charlie's `~/charlie-control/elements/policy/policy.json` (the same rules as Charlie's Elements agent) |
-| Mariana | read-only | Admins; others only where shared |
-| Extreme | read-only | Admins; others only where shared |
+| `writable: true` | read-write | Admins; others only where shared in Berlina |
+| `writable: false` | read-only | Admins; others only where shared |
+| `charlie_policy: true` (Elements) | read-write if writable | Charlie's `<apps.charlie_control>/elements/policy/policy.json` (the same rules as Charlie's Elements agent) |
 
 What you can do:
 - **Browse** in a list or grid, sort, and filter a folder. Photos get thumbnails in the grid and open in a full-screen viewer (see Photos below).
@@ -130,7 +140,7 @@ Browsing a shoot never reads the originals again after the first visit. Berlina 
   - The photo open in the viewer goes first.
   - A thumbnail nobody waits for any more (the folder was left) is skipped.
 - **Cache:**
-  - It lives in `/Volumes/Extreme/.berlina-previews` (`BERLINA_PREVIEW_DIR`, created by `deploy.sh`) and is hidden in the file manager.
+  - It lives in `previews.dir` in `berlina.yaml` (`BERLINA_PREVIEW_DIR`, created by `deploy.sh`) and is hidden in the file manager.
   - Each copy is named after its drive, path, size and modification time. An edited photo gets new copies; old ones age out.
   - When the cache passes **50 GB** (`BERLINA_PREVIEW_CACHE_BYTES`), the hourly housekeeping removes the least recently used copies (walking the cache at most every 6 hours) until it is at 90%.
   - A photo that can't be read is remembered as failed until the file changes.
@@ -201,7 +211,7 @@ A **share link** is a virtual folder: it holds references to files and folders (
 - The drives must be the real virtiofs shares (`BERLINA_DRIVE_FS_TYPE`, FUSE). If a drive was unplugged when Colima started, Docker binds an empty folder on the VM disk instead, and Berlina shows the drive as not connected rather than writing into the VM.
 - Free space comes from `df`. Node's `statfs` uses the Mac's 1 MB I/O size instead of the 8 KB block size on these shares, which made Movies look 128 times bigger.
 - Every change is in the activity log (`file.*`, `sharing.update`): uploads, edits, new folders, renames, moves, copies, trash, restores and deletes. Downloads are logged too (not previews or video seeking).
-- `.berlina-trash` and `.berlina-uploads` hold empty `.ignore` and `.ndignore` files (Jellyfin and Navidrome skip such folders) and are in `exclude_root` of Charlie's Elements scanner (`~/charlie-control/elements/config.json`, backup `config.json.before-berlina-files`). Charlie's scanner holds a scan that would delete more than 2% (at least 1,000 files) until it is run with `--allow-mass-delete`, so trashing a very large Elements folder can need that.
+- `.berlina-trash` and `.berlina-uploads` hold empty `.ignore` and `.ndignore` files (Jellyfin and Navidrome skip such folders) and are in `exclude_root` of Charlie's Elements scanner (`<apps.charlie_control>/elements/config.json`, backup `config.json.before-berlina-files`). Charlie's scanner holds a scan that would delete more than 2% (at least 1,000 files) until it is run with `--allow-mass-delete`, so trashing a very large Elements folder can need that.
 
 ## Single sign-on: apps (step 5)
 
@@ -212,8 +222,8 @@ A **share link** is a virtual folder: it holds references to files and folders (
 - **Linking existing accounts:** this build refuses to link a password (`provider: local`) account by email. `scripts/sso-charlie.sh` marked the two Charlie accounts with a Berlina email as `provider: openid` without an `openidId`; the first SSO login links them by email and stores Authelia's subject. Password login ignores the provider, so passwords keep working.
 - On every SSO login Charlie copies the name (`OPENID_NAME_CLAIM=name`), username (`preferred_username`) and email from Berlina. Roles are untouched (no `OPENID_ADMIN_ROLE`, role sync off). Charlie's own 2FA isn't asked after an SSO login; Authelia's applies.
 - Logging out of Charlie doesn't end the Berlina session: Authelia 4.39 has no `end_session_endpoint`.
-- Secrets: `~/berlina-control/secrets/charlie/` (client secret and LibreChat's OpenID session secret); Authelia holds only the digest. Charlie's `.env` backup: `.env.before-sso`.
-- **Undo:** `bash /Volumes/Extreme/berlina.mody.es/scripts/sso-charlie.sh --undo` (restores `.env.before-sso`, sets the accounts back to `local`, recreates `charlie_api`).
+- Secrets: `<control_dir>/secrets/charlie/` (client secret and LibreChat's OpenID session secret); Authelia holds only the digest. Charlie's `.env` backup: `.env.before-sso`.
+- **Undo:** `bash <project_dir>/scripts/sso-charlie.sh --undo` (restores `.env.before-sso`, sets the accounts back to `local`, recreates `charlie_api`).
 - Charlie's `.env` is a single-file bind mount: edit it in place (not with a rename) and recreate `charlie_api`.
 
 ### Immich (photos.mody.cloud), switched on 2026-11-27
@@ -224,21 +234,21 @@ A **share link** is a virtual folder: it holds references to files and folders (
 - **Phone app:** after entering `https://photos.mody.cloud`, the app shows **Sign in with Berlina**; it opens the browser and returns through `app.immich:///oauth-callback`, which Authelia accepts directly (no mobile redirect override).
 - Redirect URIs: `/auth/login` (web), `/user-settings` (Account settings → link or unlink OAuth), `app.immich:///oauth-callback`.
 - Logging out of Immich doesn't end the Berlina session (Authelia 4.39 has no `end_session_endpoint`).
-- `scripts/sso-immich.sh` sets this through Immich's own API (no restart). To call it, it adds a temporary admin API key directly to Immich's database and deletes it when the script ends; the key and the client secret are never printed. Secret: `~/berlina-control/secrets/immich/`; Authelia holds only the digest.
-- **Undo:** `bash /Volumes/Extreme/berlina.mody.es/scripts/sso-immich.sh --undo` (OAuth off, password login on).
+- `scripts/sso-immich.sh` sets this through Immich's own API (no restart). To call it, it adds a temporary admin API key directly to Immich's database and deletes it when the script ends; the key and the client secret are never printed. Secret: `<control_dir>/secrets/immich/`; Authelia holds only the digest.
+- **Undo:** `bash <project_dir>/scripts/sso-immich.sh --undo` (OAuth off, password login on).
 - Verified 2026-11-27: the button and the phone app's request carry `client_id=immich` and Authelia accepts both; a foreign redirect is refused (`invalid_request`). **Still to try in a private window and on a phone, as each person.**
 
 ### Jellyfin (video.mody.cloud, stream.phycticio.com), switched on 2026-11-27
 
-- Jellyfin.app 10.10.7 has the **SSO-Auth plugin by 9p4, 3.5.2.4** (the last build for 10.9/10.10; zip checksum pinned) with the OpenID provider `berlina` (client `jellyfin`, PKCE S256, `client_secret_post`). Its settings are in `~/Library/Application Support/jellyfin/plugins/configurations/SSO-Auth.xml` (that file holds the client secret).
+- Jellyfin.app 10.10.7 has the **SSO-Auth plugin by 9p4, 3.5.2.4** (the last build for 10.9/10.10; zip checksum pinned) with the OpenID provider `berlina` (client `jellyfin`, PKCE S256, `client_secret_post`). Its settings are in `<apps.jellyfin_data>/plugins/configurations/SSO-Auth.xml` (that file holds the client secret).
 - The login page has a **Sign in with Berlina** button under the form (Dashboard → Branding → login disclaimer, linking to `/sso/OID/start/berlina`; backup `config/branding.xml.before-sso`). It works on both hostnames.
 - **Who gets in:** Authelia's `jellyfin` policy (`admins` with a second factor, `family` and `jellyfin` with a password, nobody else), and the plugin checks the `groups` claim again (`admins`, `family`, `jellyfin`).
 - **Accounts:** the login is matched by **username** (`preferred_username`) to the Jellyfin account with the same name; someone with no Jellyfin account gets a new one (Jellyfin's defaults for new users) on the first SSO login. ⚠️ The plugin **creates** a Jellyfin account for a Berlina admin or family person who has none (it has no "don't register" switch).
 - Nothing else about the accounts changes: role sync is off (admin and library permissions untouched), and accounts keep Jellyfin's own password provider, so **TV and phone apps keep using the password or Quick Connect**. The other Jellyfin users have no Berlina Jellyfin access and log in with passwords as before. The plugin sets Live TV on every SSO login: access for everyone, management only for `admins` and `family` (there are no tuners, so it changes nothing visible).
 - The plugin keeps a login state for about a minute: a very slow login (for example, setting up 2FA in the middle) can fail with "Try logging in again".
 - `SchemeOverride: https` because Jellyfin sees plain http from NPM.
-- `scripts/sso-jellyfin.sh` installs the plugin, restarts Jellyfin once through Charlie's `jellyfin-control` job (it refuses while something is playing, unless `--force`), and sets the provider and the button through Jellyfin's API with a temporary API key added to `jellyfin.db` and removed at the end. Re-running keeps the account links. Secret: `~/berlina-control/secrets/jellyfin/`.
-- **Undo:** `bash /Volumes/Extreme/berlina.mody.es/scripts/sso-jellyfin.sh --undo` (removes the provider and the button; the plugin stays installed, unused).
+- `scripts/sso-jellyfin.sh` installs the plugin, restarts Jellyfin once through Charlie's `jellyfin-control` job (it refuses while something is playing, unless `--force`), and sets the provider and the button through Jellyfin's API with a temporary API key added to `jellyfin.db` and removed at the end. Re-running keeps the account links. Secret: `<control_dir>/secrets/jellyfin/`.
+- **Undo:** `bash <project_dir>/scripts/sso-jellyfin.sh --undo` (removes the provider and the button; the plugin stays installed, unused).
 - Verified 2026-11-27: the plugin loaded after a 36 s restart; on both hostnames the button leads to Authelia with `client_id=jellyfin`, PKCE S256 and that hostname's callback, and Authelia accepts it. **Still to try in a private window, as each person.**
 
 ### Navidrome (music.mody.cloud only), switched on 2026-11-27
@@ -250,8 +260,8 @@ A **share link** is a virtual folder: it holds references to files and folders (
 - **music.phycticio.com** only answers with a 301 to the same path on `music.mody.cloud` (old share links keep working; apps should be moved to the new address). `ND_BASEURL` is `https://music.mody.cloud`.
 - The account `javotroya` was renamed **`javo`** (its Berlina name); playlists, favourites and password stay.
 - Logging out of Navidrome goes to `https://auth.mody.cloud/logout` (ends the Berlina login on `mody.cloud`).
-- NPM's `compose.yml` (`~/web/npm`, backup `compose.yml.before-berlina-navidrome`) lists `navidrome_auth` with the fixed address, so NPM keeps it after a recreate. The network is `external`: it must exist (`docker network ls`).
-- `scripts/sso-navidrome.sh` does all of it (backups `.before-sso` of Navidrome's `compose.yml`, `.env` and `navidrome.db`). **Undo:** `bash /Volumes/Extreme/berlina.mody.es/scripts/sso-navidrome.sh --undo`.
+- NPM's `compose.yml` (`<apps.npm>`, backup `compose.yml.before-berlina-navidrome`) lists `navidrome_auth` with the fixed address, so NPM keeps it after a recreate. The network is `external`: it must exist (`docker network ls`).
+- `scripts/sso-navidrome.sh` does all of it (backups `.before-sso` of Navidrome's `compose.yml`, `.env` and `navidrome.db`). **Undo:** `bash <project_dir>/scripts/sso-navidrome.sh --undo`.
 - Verified 2026-11-27: the web UI sends to `auth.mody.cloud`; a forged `Remote-User` through `/rest` and on port 4533 is refused; the header from NPM's address works; `/share/` skips the login; `music.phycticio.com` redirects. **Still to try in a private window, as each person.**
 - Verified 2026-11-26: the button sends `client_id=charlie`, PKCE S256 and the right callback; Authelia accepts it and rejects foreign callbacks. Tried in the browser by an admin and a family member on 2026-11-27.
 
@@ -263,33 +273,33 @@ A **share link** is a virtual folder: it holds references to files and folders (
   - `kuma_auth`: internal, `10.253.54.0/29`, only NPM (.2) and Kuma (.3). NPM forwards to `10.253.54.3:3001`.
   - `uptime-kuma_default`: Kuma alone, fixed subnet `10.253.55.0/28`, to go out to the sites it checks.
   - `charlie_alerts`: internal, shared with `charlie_kuma_relay` (Jellyfin DOWN → Charlie agent), unchanged.
-- **mody.cloud's backup** used to push to `http://uptime_kuma:3001/api/push/…`; it now uses `https://monitor.mody.cloud/api/push/…` (same token; `/Volumes/Extreme/mody.cloud/.env`, backup `.env.before-berlina-kuma`). The `backup` container was recreated and `ofelia` restarted.
+- **mody.cloud's backup** used to push to `http://uptime_kuma:3001/api/push/…`; it now uses `https://monitor.mody.cloud/api/push/…` (same token; `<apps.mody_cloud>/.env`, backup `.env.before-berlina-kuma`). The `backup` container was recreated and `ofelia` restarted.
 - The **Music** monitor checks `https://music.mody.cloud/rest/ping.view` (Subsonic ping, no login) instead of `music.phycticio.com`.
-- NPM's `compose.yml` (`~/web/npm`, backup `compose.yml.before-berlina-kuma`) lists `kuma_auth` with the fixed address. Kuma's `compose.yml` backup is `compose.yml.before-sso`; NPM's old host settings are in `~/berlina-control/backups/npm-host-monitor.json`.
-- `scripts/sso-kuma.sh` does all of it. **Undo:** `bash /Volumes/Extreme/berlina.mody.es/scripts/sso-kuma.sh --undo` (Kuma's login, `proxy_default` and the IP allowlist come back).
+- NPM's `compose.yml` (`<apps.npm>`, backup `compose.yml.before-berlina-kuma`) lists `kuma_auth` with the fixed address. Kuma's `compose.yml` backup is `compose.yml.before-sso`; NPM's old host settings are in `<control_dir>/backups/npm-host-monitor.json`.
+- `scripts/sso-kuma.sh` does all of it. **Undo:** `bash <project_dir>/scripts/sso-kuma.sh --undo` (Kuma's login, `proxy_default` and the IP allowlist come back).
 - The first run on 2026-11-27 stopped Kuma at 14:50 and could not start it again, because Docker's address pools are full (see Gotchas). Kuma was down until about 16:41, when the fixed script ran.
 - Verified 2026-11-27: the dashboard, `socket.io`, `/metrics` and `/api/entry-page` redirect to `auth.mody.cloud`. The `hosting` and `internal` status pages, a badge and the icons answer 200, and a push URL reaches Kuma (404 for an unknown token). Kuma is unreachable by name or IP from `mody_cloud_backup`, `phycticio_server` and the Mac host. The backup container reaches `monitor.mody.cloud`, Charlie's relay still resolves `uptime_kuma`, and all 21 monitors are up. **Still to try in a browser** as javo, with the second factor.
 
 ### Nginx Proxy Manager admin (npm.mody.cloud), switched on 2026-11-27
 
 - **Two logins:** NPM asks Authelia first (forward-auth, `admins` only, second factor) on every path, including NPM's login API (`POST /api/tokens`), so nobody outside can try NPM passwords. NPM's own login comes after, unchanged.
-- **Port 81 (NPM's admin and API) is on 127.0.0.1 only** (`'127.0.0.1:81:81'` in `~/web/npm/compose.yml`, backup `compose.yml.before-berlina-npm`). Before, anyone on the home Wi-Fi reached NPM's login at `http://192.168.1.120:81`. Still works: scripts on the Mac (`127.0.0.1:81`, e.g. Berlina's `scripts/*.sh`), containers via `host.docker.internal:81` (`mody_cloud_app`'s `NPM_API_URL`), and Kuma at `10.253.54.2:81` over `kuma_auth`. Colima's forwarder (`limactl`) may still list `*:81`, but it resets every non-loopback connection.
+- **Port 81 (NPM's admin and API) is on 127.0.0.1 only** (`'127.0.0.1:81:81'` in `<apps.npm>/compose.yml`, backup `compose.yml.before-berlina-npm`). Before, anyone on the home Wi-Fi reached NPM's login at `http://192.168.1.120:81`. Still works: scripts on the Mac (`127.0.0.1:81`, e.g. Berlina's `scripts/*.sh`), containers via `host.docker.internal:81` (`mody_cloud_app`'s `NPM_API_URL`), and Kuma at `10.253.54.2:81` over `kuma_auth`. Colima's forwarder (`limactl`) may still list `*:81`, but it resets every non-loopback connection.
 - Kuma's **Nginx Proxy Manager** monitor checks `http://10.253.54.2:81/api/` (NPM's health endpoint) instead of `https://npm.mody.cloud`, which now ends on Berlina's login page.
-- `scripts/sso-npm.sh` does all of it. It stops Kuma while NPM is recreated (its monitors have no retries, so a few seconds without NPM would mark every site DOWN and wake Charlie's Jellyfin alert agent). NPM's old host settings are in `~/berlina-control/backups/npm-host-npm.json`. **Undo:** `bash /Volumes/Extreme/berlina.mody.es/scripts/sso-npm.sh --undo`.
+- `scripts/sso-npm.sh` does all of it. It stops Kuma while NPM is recreated (its monitors have no retries, so a few seconds without NPM would mark every site DOWN and wake Charlie's Jellyfin alert agent). NPM's old host settings are in `<control_dir>/backups/npm-host-npm.json`. **Undo:** `bash <project_dir>/scripts/sso-npm.sh --undo`.
 - Verified 2026-11-27: `/`, `/login`, `/api/`, `/api/nginx/proxy-hosts` and `POST /api/tokens` redirect to `auth.mody.cloud`. Port 81 is reset from the LAN and from the Mac's own LAN address, and answers on `127.0.0.1` and `::1`. `mody_cloud_app` and Kuma reach the API. Every site answered after the recreate, and Kuma logged no DOWN. **Still to try in a browser** as javo.
 
 ### Akaunting (crm.mody.es), switched on 2026-11-27
 
 - **Two logins:** NPM asks Authelia first (forward-auth, `admins` only, second factor, portal `auth.mody.es`) on every path, then Akaunting's own login. **Nothing is exempt**: Charlie's Akaunting MCP (`charlie_akaunting_mcp`) talks to `http://host.docker.internal:8080` with `Host: crm.mody.es`, never through NPM, and the NPM logs since October showed no customer portal, signed-invoice or API use from outside (only scanners).
-- **Port 8080 is on 127.0.0.1 only** (`'127.0.0.1:8080:80'` in `~/web/akaunting/compose.yml`, backup `compose.yml.before-berlina-akaunting`). Before, anyone on the home Wi-Fi reached Akaunting without Berlina. NPM and the MCP still reach it at `host.docker.internal:8080`.
+- **Port 8080 is on 127.0.0.1 only** (`'127.0.0.1:8080:80'` in `<apps.akaunting>/compose.yml`, backup `compose.yml.before-berlina-akaunting`). Before, anyone on the home Wi-Fi reached Akaunting without Berlina. NPM and the MCP still reach it at `host.docker.internal:8080`.
 - Kuma's **Akaunting** monitor checks `http://host.docker.internal:8080/auth/login` with the headers `Host: crm.mody.es` and `X-Forwarded-Proto: https`. Akaunting answers 404 without them.
 - ⚠️ **Akaunting's firewall** blocks an IP after 5 requests **without a User-Agent** (rule "agent"; tables `aknc_firewall_ips` and `aknc_firewall_logs`). Every container that goes through `host.docker.internal:8080`, the MCP included, arrives from the same address (`172.28.0.1`). When testing by hand, always send a User-Agent, or the MCP can get blocked.
-- `scripts/sso-akaunting.sh` does all of it (Kuma is stopped while Akaunting is recreated). NPM's old host settings are in `~/berlina-control/backups/npm-host-crm.json`. **Undo:** `bash /Volumes/Extreme/berlina.mody.es/scripts/sso-akaunting.sh --undo`.
+- `scripts/sso-akaunting.sh` does all of it (Kuma is stopped while Akaunting is recreated). NPM's old host settings are in `<control_dir>/backups/npm-host-crm.json`. **Undo:** `bash <project_dir>/scripts/sso-akaunting.sh --undo`.
 - Verified 2026-11-27: `/`, `/auth/login` (GET and POST), `/1/banking/…`, `/api/…`, `/livewire/…` and `/1/signed/…` redirect to `auth.mody.es`. Port 8080 doesn't answer from the LAN. The MCP container and Kuma reach Akaunting, and Kuma logged no DOWN. **Still to try in a browser** as javo.
 
 ### Converter (converter.mody.es), added 2026-11-30
 
-The Beatport / YouTube playlist → YouTube Music review page from the `scrapper` project (`~/web/scrapper`, ticket `tickets/beatport-youtube-matcher.md`). It is the first app with **per-user read and write permissions**:
+The Beatport / YouTube playlist → YouTube Music review page from the `scrapper` project (its own repo, ticket `tickets/beatport-youtube-matcher.md`). It is the first app with **per-user read and write permissions**:
 
 | Group | Can |
 |---|---|
@@ -300,7 +310,7 @@ The Beatport / YouTube playlist → YouTube Music review page from the `scrapper
 - Enforced twice: Authelia's rules for `converter.mody.es` allow `converter-read` only for GET/HEAD/OPTIONS, so its writes fall through to the deny; and the app checks `Remote-Groups`, which NPM always sets from Authelia's answer.
 - The app trusts those headers only from NPM's address on the internal network `converter_auth` (`10.253.56.0/29`: NPM .2, app .3). It has no published port. Its own outbound network is `10.253.57.0/28`.
 - Grant per person on **People** (tick `converter-read` or `converter-write`) or with `cli.ts set-groups <user> family,converter-write`.
-- Setup and undo: `scrapper/deploy/setup-proxy.sh [--undo]` on home.local (network and NPM host); `scrapper/deploy/deploy.sh` from the Mac (container `converter_app`, project folder `/Volumes/Extreme/converter.mody.es`).
+- Setup and undo: `scrapper/deploy/setup-proxy.sh [--undo]` on the server (network and NPM host); `scrapper/deploy/deploy.sh` from the Mac (container `converter_app`, project folder `<converter project folder>`).
 - **Uses Berlina's shell** (since 2026-12-01): the same sidebar, drawer, theme and fonts, with Converter nested under Apps. Its links go to berlina.mody.es, and Log out goes to Authelia's logout like Berlina's. Because of that, the Apps page opens it **in the same tab** (`sameTab: true` in `app/server/apps.ts`); every other app opens a new tab. It's a copy, not shared code, so after changing Berlina's look or navigation, update the converter too:
   - `ROUTES` in `app/web/src/App.tsx` → `BERLINA_NAV` in `scrapper/webapp/static/app.js`;
   - the `:root` tokens and the "Sidebar layout" section of `app/web/src/styles.css` → `scrapper/webapp/static/app.css`.
@@ -308,22 +318,22 @@ The Beatport / YouTube playlist → YouTube Music review page from the `scrapper
 
 ## Server page (admins)
 
-The launchd job `es.mody.berlina.host-status` runs every 5 minutes and at load. It runs `/usr/bin/python3 -I ~/berlina-control/bin/host-status.py`, from the source `local/host-status.py`, and logs to `~/berlina-control/logs/host-status.log`.
-- It is read-only. It writes `~/berlina-control/status/host.json`, which Berlina mounts read-only at `/host-status`. No port is opened on the Mac.
+The launchd job `es.mody.berlina.host-status` runs every 5 minutes and at load. It runs `/usr/bin/python3 -I <control_dir>/bin/host-status.py`, from the source `local/host-status.py`, and logs to `<control_dir>/logs/host-status.log`.
+- It is read-only. It writes `<control_dir>/status/host.json`, which Berlina mounts read-only at `/host-status`. No port is opened on the Mac.
 - It collects:
   - every mounted drive (`statvfs` and `diskutil`: size, free space, filesystem, device, SMART status, and whether Colima mounts it rw or ro);
   - expected drives that are missing (Movies, Elements, Mariana, Extreme);
   - uptime, load, memory and swap;
   - battery charge, power source, health and cycles;
   - Colima's status and size;
-  - Jellyfin's status, reused from Charlie's `~/charlie-control/jellyfin/status/status.json`;
+  - Jellyfin's status, reused from Charlie's `<apps.charlie_control>/jellyfin/status/status.json`;
   - the last exit codes of the `cloud.mody.charlie.*`, `local.*` and `es.mody.berlina.*` launchd jobs.
 - Berlina adds the Colima VM disk (`statfs` on its own `/data` volume) and turns everything into alerts:
   - drive missing; drive ≥ 90% full (warning) or ≥ 95% (problem); SMART status other than Verified or Not Supported;
   - VM disk ≥ 85%; Colima not running; the Mac running on battery;
   - Jellyfin down; a job whose last exit was non-zero;
   - status older than 15 minutes.
-- `scripts/install-host-jobs.sh` (called by `deploy.sh`) copies `local/*.py` to `~/berlina-control/bin` and reloads a job only when its plist changed.
+- `scripts/install-host-jobs.sh` (called by `deploy.sh`) copies `local/*.py` to `<control_dir>/bin` and reloads a job only when its plist changed.
 - Known limit: Berlina runs in Colima on the Extreme SSD. If that SSD is missing after a reboot, Berlina is down too, so it can't show that alert.
 
 ## Operations
@@ -333,8 +343,8 @@ The launchd job `es.mody.berlina.host-status` runs every 5 minutes and at load. 
 bash scripts/deploy.sh
 
 # on the server
-ssh home.local
-cd /Volumes/Extreme/berlina.mody.es
+ssh <server.ssh>
+cd <project_dir>
 export PATH=/Applications/Docker.app/Contents/Resources/bin:$PATH
 docker compose ps
 docker compose logs -f authelia
@@ -345,7 +355,7 @@ docker compose logs -f authelia
 | `scripts/gen-secrets.sh` | Creates the secrets once. It never overwrites one that exists. |
 | `scripts/create-admin.sh` | Creates the first admin, or sets the password of an existing user. Interactive. |
 | `scripts/show-code.sh` | Prints the latest one-time code (who it's for, how old it is, the code). No links. |
-| `scripts/npm-setup.sh` | Creates or updates the NPM hosts. Reads the NPM login from `~/berlina-control/secrets/npm/credentials.json`. |
+| `scripts/npm-setup.sh` | Creates or updates the NPM hosts. Reads the NPM login from `<control_dir>/secrets/npm/credentials.json`. |
 
 CLI inside the container, for emergencies (passwords come only from `BERLINA_NEW_PASSWORD`):
 
@@ -355,19 +365,11 @@ docker compose exec -T app node --disable-warning=ExperimentalWarning server/cli
 
 ### Colima mounts (changed on 2026-11-26)
 
-`~/.colima/default/colima.yaml` (backup: `colima.yaml.before-berlina-files`):
-
-| Path | Access |
-|---|---|
-| `~` | read-write |
-| `/Volumes/Movies` | read-write (was read-only) |
-| `/Volumes/Elements` | read-write (was read-only) |
-| `/Volumes/Mariana` | read-only (new) |
-| `/Volumes/Extreme` | read-write |
+Docker runs in Colima, so every folder in `berlina.yaml` (each drive's `path`, `server.control_dir`, `previews.dir`) must also be shared with the Colima VM in Colima's own `colima.yaml`: writable for a drive with `writable: true`, and at least read-only for the others. Adding a drive therefore means changing both files, then restarting Colima. The change of 2026-11-26 (two drives made writable, one added read-only) is backed up as `colima.yaml.before-berlina-files`.
 
 Containers keep their own `:ro` flags: Navidrome, and Charlie's Elements services, still mount these drives read-only.
 
-At login, `local.colima` runs `~/.oh-my-zsh/custom/bin/colima-start-when-mounted.zsh`. Since 2026-11-26 it waits for **all four drives** (Extreme, with its `charlie.mody.cloud/compose.yml` marker, plus Movies, Elements and Mariana) for up to 10 minutes in total, then starts Colima anyway and logs which ones are missing to `~/Library/Logs/colima.log`. Backup: `colima-start-when-mounted.zsh.before-berlina-files`. `COLIMA_WAIT_DRY_RUN=1` checks without starting anything.
+At login, the `local.colima` job runs Colima's start script. Since 2026-11-26 it waits for **every drive** (and for Charlie's `compose.yml` on the SSD) for up to 10 minutes in total, then starts Colima anyway and logs which ones are missing. Backup: `colima-start-when-mounted.zsh.before-berlina-files`. `COLIMA_WAIT_DRY_RUN=1` checks without starting anything.
 
 **To restart Colima:**
 1. `colima stop`
@@ -384,7 +386,7 @@ At login, `local.colima` runs `~/.oh-my-zsh/custom/bin/colima-start-when-mounted
 - `docker compose exec -T` reads stdin. Inside `ssh … bash -s <<EOF` scripts, add `</dev/null`, or it swallows the rest of the script.
 - Authelia runs as uid 1000 (the same as the app), so it can read the users file. `deploy.sh` chowns its volumes (`authelia_data`, `authelia_notify`) to 1000 on every deploy.
 - The Authelia config goes through a template filter. **Never put double curly braces in a comment there.**
-- **Email: Brevo SMTP relay (since 2026-11-30).** Authelia sends the identity-verification emails (needed to register a one-time-code app or a passkey) through `smtp-relay.brevo.com:587` as `Berlina <berlina@mody.es>`. The login and key are files in `${BERLINA_SECRETS}/authelia/` (`brevo.username`, `brevo.password`), read with the template filter. Since 2026-12-01 Berlina itself mounts the same two files read-only to email share links (see Share links).
+- **Email: Brevo SMTP relay (since 2026-11-30).** Authelia sends the identity-verification emails (needed to register a one-time-code app or a passkey) through `smtp-relay.brevo.com:587` as `Berlina <berlina@mody.es>`. The login and key are files in `<control_dir>/secrets/authelia/` (`brevo.username`, `brevo.password`), read with the template filter. Since 2026-12-01 Berlina itself mounts the same two files read-only to email share links (see Share links).
   - Before that, Authelia wrote each code to `/config/notify/notification.txt` (volume `berlina_authelia_notify`, which Berlina mounts read-only). The volume and **People → Two-factor setup codes** remain, but new codes now go by email, so the page shows only the last code written before the switch. `scripts/show-code.sh` likewise.
 
 ### Verified on 2026-11-26 (files)

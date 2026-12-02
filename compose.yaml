@@ -1,6 +1,8 @@
 # Berlina: home server portal and SSO, at https://berlina.mody.es
-# Deployed to /Volumes/Extreme/berlina.mody.es on home.local. Secrets live in ${BERLINA_SECRETS}
-# (see scripts/gen-secrets.sh). NPM reaches both services through host.docker.internal.
+# Host folders (drives, secrets, status, the preview cache) aren't in this file: they come from berlina.yaml
+# through compose.override.yaml, which scripts/config.mjs generates and Docker Compose merges automatically.
+# Secrets live in <control_dir>/secrets (see scripts/gen-secrets.sh). NPM reaches both services through
+# host.docker.internal.
 name: berlina
 
 services:
@@ -15,19 +17,19 @@ services:
       BERLINA_PUBLIC_URL: https://berlina.mody.es
       BERLINA_OIDC_ISSUER: https://auth.mody.es
       BERLINA_OIDC_CLIENT_ID: berlina
-      BERLINA_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc-client-berlina.secret
+      BERLINA_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc-client-berlina.secret   # mounts: compose.override.yaml
       BERLINA_DB: /data/berlina.sqlite
       BERLINA_AUTHELIA_USERS_FILE: /authelia-users/users_database.yml
       BERLINA_AUTHELIA_NOTIFICATION_FILE: /authelia-notify/notification.txt
       BERLINA_DOCKER_URL: http://socket-proxy:2375
       BERLINA_HOST_STATUS_FILE: /host-status/host.json
       BERLINA_FILES_DIR: /files
-      # Small copies of photos for the file browser (server/previews.ts), on the Extreme SSD so browsing a shoot
-      # doesn't read the originals again. Copies past the cap (least recently used first) are removed.
+      # Small copies of photos for the file browser (server/previews.ts), on a fast drive so browsing a shoot
+      # doesn't read the originals again. Where, and the size cap: previews in berlina.yaml.
       BERLINA_PREVIEW_DIR: /previews
-      BERLINA_PREVIEW_CACHE_BYTES: "53687091200"   # 50 GB
       BERLINA_ELEMENTS_POLICY: /elements-policy/policy.json
-      # The drives are virtiofs shares from the Mac (FUSE). A drive missing when Colima started shows up as a
+      # The drives (drives in berlina.yaml, mounted at /files/<id>, listed in BERLINA_DRIVES) are virtiofs shares
+      # from the Mac (FUSE). A drive missing when Colima started shows up as a
       # plain folder on the VM disk; Berlina then calls it "not connected" instead of writing into the VM.
       BERLINA_DRIVE_FS_TYPE: "0x65735546"
       # Share link emails (server/mail.ts): the same Brevo SMTP relay, login and sender as Authelia.
@@ -43,19 +45,8 @@ services:
       - app_data:/data
       - authelia_users:/authelia-users
       - authelia_notify:/authelia-notify:ro   # only to show admins the latest one-time code
-      - ${BERLINA_CONTROL:-/Users/javo/berlina-control}/status:/host-status:ro   # written by the es.mody.berlina.host-status job
-      - ${BERLINA_SECRETS:?set BERLINA_SECRETS in .env}/app/oidc-client-berlina.secret:/run/secrets/oidc-client-berlina.secret:ro
-      - ${BERLINA_SECRETS}/authelia/brevo.username:/run/secrets/brevo.username:ro
-      - ${BERLINA_SECRETS}/authelia/brevo.password:/run/secrets/brevo.password:ro
-      # File manager. Movies and Elements can be changed; Mariana and Extreme are read-only.
-      - /Volumes/Movies:/files/movies
-      - /Volumes/Elements:/files/elements
-      - /Volumes/Mariana:/files/mariana:ro
-      - /Volumes/Extreme:/files/extreme:ro
-      # Photo preview cache; hidden in the file manager (".berlina-*"). deploy.sh creates the folder.
-      - /Volumes/Extreme/.berlina-previews:/previews
-      # Charlie's Elements access policy; Berlina edits who can see which Elements folder.
-      - ${CHARLIE_CONTROL:-/Users/javo/charlie-control}/elements/policy:/elements-policy
+      # compose.override.yaml adds: the host status folder, the secrets, each drive at /files/<id> (read-only
+      # unless writable), the preview cache at /previews and Charlie's Elements policy at /elements-policy.
       # NPM's access and error logs, read-only: only the `logs` folder of its data volume, never its database.
       - type: volume
         source: npm_data
@@ -100,7 +91,7 @@ services:
       - authelia_data:/config/data
       - authelia_notify:/config/notify
       - authelia_users:/users:ro
-      - ${BERLINA_SECRETS}/authelia:/secrets:ro
+      # compose.override.yaml adds <control_dir>/secrets/authelia at /secrets (read-only).
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 

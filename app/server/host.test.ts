@@ -13,8 +13,8 @@ function status(over: Partial<HostStatus> = {}): HostStatus {
     host: { name: 'Mac', model: null, macos: '15.5', cpus: 8, boot_time: null, uptime_seconds: 100, load: [1, 1, 1], memory: { total: 16, free_percent: 50 }, swap: { total: 0, used: 0 } },
     battery: { present: true, percent: 98, state: 'AC attached', on_ac_power: true, cycle_count: 67, health: 'Good', max_capacity_percent: 91 },
     volumes: [
-      { name: 'Movies', mount: '/Volumes/Movies', kind: 'external', bus: 'USB', filesystem: 'HFS+', device: 'disk6s2', media: null, smart: 'Not Supported', writable: true, size: 100, used: 95, free: 5, used_percent: 95, in_colima: 'ro', expected: true },
-      { name: 'Extreme', mount: '/Volumes/Extreme', kind: 'external', bus: 'USB', filesystem: 'APFS', device: 'disk5s1', media: null, smart: 'Not Supported', writable: true, size: 100, used: 28, free: 72, used_percent: 28, in_colima: 'rw', expected: true },
+      { name: 'Media', mount: '/Volumes/Media', kind: 'external', bus: 'USB', filesystem: 'HFS+', device: 'disk6s2', media: null, smart: 'Not Supported', writable: true, size: 100, used: 95, free: 5, used_percent: 95, in_colima: 'ro', expected: true },
+      { name: 'SSD', mount: '/Volumes/SSD', kind: 'external', bus: 'USB', filesystem: 'APFS', device: 'disk5s1', media: null, smart: 'Not Supported', writable: true, size: 100, used: 28, free: 72, used_percent: 28, in_colima: 'rw', expected: true },
     ],
     missing_volumes: [],
     colima: { status: 'Running', cpus: 4, memory: 10, disk: 80 },
@@ -30,18 +30,18 @@ function status(over: Partial<HostStatus> = {}): HostStatus {
 
 test('a healthy-ish Mac gives only the real problems', () => {
   const texts = alertsFor(status(), 10, { size: 100, used: 40, free: 60 }).map((a) => `${a.level}: ${a.text}`);
-  assert.deepEqual(texts, ['bad: Movies is 95% full.', 'warn: Background job local.auto-restart-containers last ended with exit code 1.']);
+  assert.deepEqual(texts, ['bad: Media is 95% full.', 'warn: Background job local.auto-restart-containers last ended with exit code 1.']);
 });
 
 test('missing drive, battery power, Colima down and SMART failure are all bad', () => {
   const s = status({
-    missing_volumes: ['Extreme'],
+    missing_volumes: ['SSD'],
     battery: { present: true, percent: 40, state: 'discharging', on_ac_power: false, cycle_count: 1, health: 'Good', max_capacity_percent: 100 },
     colima: { status: 'Stopped', cpus: 4, memory: 10, disk: 80 },
   });
   s.volumes[1]!.smart = 'Failing';
   const bad = alertsFor(s, 10, null).filter((a) => a.level === 'bad').map((a) => a.text);
-  assert.ok(bad.some((t) => t.startsWith('Extreme is not mounted')));
+  assert.ok(bad.some((t) => t.startsWith('SSD is not mounted')));
   assert.ok(bad.some((t) => t.includes('running on battery')));
   assert.ok(bad.some((t) => t === 'Colima is Stopped.'));
   assert.ok(bad.some((t) => t.includes('SMART status "Failing"')));

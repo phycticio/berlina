@@ -1,10 +1,10 @@
 #!/bin/bash
-# Turns on "Sign in with Berlina" in Charlie (LibreChat at charlie.mody.cloud). Run on home.local:
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/sso-charlie.sh          apply (recreates charlie_api: ~1 min down)
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/sso-charlie.sh --undo   back to password login only
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/sso-charlie.sh --only-berlina   email/password login off and the login page
+# Turns on "Sign in with Berlina" in Charlie (LibreChat at charlie.mody.cloud). Run on the server:
+#   bash <project_dir>/scripts/sso-charlie.sh          apply (recreates charlie_api: ~1 min down)
+#   bash <project_dir>/scripts/sso-charlie.sh --undo   back to password login only
+#   bash <project_dir>/scripts/sso-charlie.sh --only-berlina   email/password login off and the login page
 #        goes straight to Berlina (ALLOW_EMAIL_LOGIN=false, OPENID_AUTO_REDIRECT=true; on since 2026-11-27)
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/sso-charlie.sh --with-password  email/password login back as the fallback
+#   bash <project_dir>/scripts/sso-charlie.sh --with-password  email/password login back as the fallback
 #   Both recreate charlie_api (~1 min down). The Kuma relay uses an agents API key, not a password, so it is
 #   not affected. If Berlina is ever down and nobody can get in, run --with-password.
 #
@@ -16,12 +16,14 @@
 #    an "openid" account without an openidId is linked on its first SSO login. Password login ignores the
 #    provider, so passwords keep working.
 # 3. Recreates charlie_api (the .env is a single-file bind mount) and checks the OpenID setup loaded.
-# Secrets come from ~/berlina-control/secrets/charlie (scripts/gen-secrets.sh) and are never printed.
+# Secrets come from <control_dir>/secrets/charlie (scripts/gen-secrets.sh) and are never printed.
 # Authelia's "charlie" policy is the gate: LibreChat would create an account for anyone it lets through.
 set -euo pipefail
+. "$(dirname "$0")/lib/config.sh"
+config_need BERLINA_SECRETS APP_CHARLIE
 export PATH="/Applications/Docker.app/Contents/Resources/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-CHARLIE=/Volumes/Extreme/charlie.mody.cloud
-SECRETS="$HOME/berlina-control/secrets/charlie"
+CHARLIE="$APP_CHARLIE"
+SECRETS="$BERLINA_SECRETS/charlie"
 cd "$CHARLIE"
 
 mongo() { # JS; uses the API container's own credentials, never printed

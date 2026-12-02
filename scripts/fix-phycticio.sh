@@ -1,7 +1,7 @@
 #!/bin/bash
-# Two NPM fixes on phycticio.com. Run on home.local (no restarts, no downtime):
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/fix-phycticio.sh          apply
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/fix-phycticio.sh --undo   both hosts as before
+# Two NPM fixes on phycticio.com. Run on the server (no restarts, no downtime):
+#   bash <project_dir>/scripts/fix-phycticio.sh          apply
+#   bash <project_dir>/scripts/fix-phycticio.sh --undo   both hosts as before
 #
 # 1. https://phycticio.com (no www) gave Cloudflare error 526: NPM host #25 (phycticio.com and
 #    www.phycticio.com) used certificate #32, which covers www only, so Cloudflare (Full strict) rejected the
@@ -14,12 +14,14 @@
 #    www.phycticio.com (same path) itself. mody.cloud's PUT on the host never touches advanced_config.
 # 2. manage.phycticio.com (host #1) was a second way into NPM's admin, without the Berlina login that
 #    npm.mody.cloud has (scripts/sso-npm.sh). It now only redirects to the same path on npm.mody.cloud.
-# The old host settings are saved in ~/berlina-control/backups/npm-host-<id>.json (the undo uses them).
+# The old host settings are saved in <control_dir>/backups/npm-host-<id>.json (the undo uses them).
 set -euo pipefail
+. "$(dirname "$0")/lib/config.sh"
+config_need BERLINA_SECRETS BERLINA_CONTROL
 export PATH="/Applications/Docker.app/Contents/Resources/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 NPM_URL=http://127.0.0.1:81
-CREDS="$HOME/berlina-control/secrets/npm/credentials.json"
-BACKUPS="$HOME/berlina-control/backups"
+CREDS="$BERLINA_SECRETS/npm/credentials.json"
+BACKUPS="$BERLINA_CONTROL/backups"
 SITE_HOST=25 GOOD_CERT=26 MANAGE_HOST=1
 UNDO=0; [ "${1:-}" = --undo ] && UNDO=1
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT

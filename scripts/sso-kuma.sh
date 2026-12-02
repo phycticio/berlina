@@ -1,8 +1,8 @@
 #!/bin/bash
 # Puts Uptime Kuma (monitor.mody.cloud) behind Berlina's login and turns off Kuma's own login.
-# Run on home.local:
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/sso-kuma.sh          apply (Kuma ~15 s down; mody.cloud's backup container recreated)
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/sso-kuma.sh --undo   Kuma's own login and the old network and IP limit back
+# Run on the server:
+#   bash <project_dir>/scripts/sso-kuma.sh          apply (Kuma ~15 s down; mody.cloud's backup container recreated)
+#   bash <project_dir>/scripts/sso-kuma.sh --undo   Kuma's own login and the old network and IP limit back
 #
 # With Kuma's login off, anything that reaches Kuma directly is admin. So Kuma leaves proxy_default
 # (shared with the WordPress containers) and NPM reaches it on kuma_auth, an internal Docker network
@@ -14,24 +14,26 @@
 # 2. mody.cloud's backup container pinged Kuma as http://uptime_kuma:3001/api/push/...; it now uses
 #    https://monitor.mody.cloud/api/push/... (.env backup .env.before-berlina-kuma), and is recreated
 #    (not while a backup runs). Ofelia is restarted so its jobs find the new container.
-# 3. Kuma (~/web/uptime-kuma, backup compose.yml.before-sso): stopped; in its database disableAuth and
+# 3. Kuma (apps.uptime_kuma, backup compose.yml.before-sso): stopped; in its database disableAuth and
 #    trustProxy on, and the "Music" monitor moves to music.mody.cloud's Subsonic ping; recreated on
 #    the new networks.
 # 4. NPM monitor.mody.cloud: forwards to 10.253.54.3:3001; Authelia (admins, 2FA) in front of the app;
 #    status pages, badges and pushes stay public; the IP allowlist is removed (the old host settings are
-#    saved in ~/berlina-control/backups/npm-host-monitor.json).
+#    saved in <control_dir>/backups/npm-host-monitor.json).
 # Nothing secret (the NPM login, push tokens) is printed.
 set -euo pipefail
+. "$(dirname "$0")/lib/config.sh"
+config_need BERLINA_SECRETS BERLINA_CONTROL APP_UPTIME_KUMA APP_NPM APP_MODY_CLOUD
 export PATH="/Applications/Docker.app/Contents/Resources/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-KUMA=/Users/javo/web/uptime-kuma
-NPMDIR=/Users/javo/web/npm
-MODY=/Volumes/Extreme/mody.cloud
+KUMA="$APP_UPTIME_KUMA"
+NPMDIR="$APP_NPM"
+MODY="$APP_MODY_CLOUD"
 NET=kuma_auth SUBNET=10.253.54.0/29 NPM_IP=10.253.54.2 KUMA_IP=10.253.54.3
 KUMA_OUT_SUBNET=10.253.55.0/28   # Kuma's own network, for going out to the sites it checks
 KUMA_IMAGE=$(docker inspect uptime_kuma --format '{{.Config.Image}}')
 NPM_URL=http://127.0.0.1:81
-CREDS="$HOME/berlina-control/secrets/npm/credentials.json"
-SAVED="$HOME/berlina-control/backups/npm-host-monitor.json"
+CREDS="$BERLINA_SECRETS/npm/credentials.json"
+SAVED="$BERLINA_CONTROL/backups/npm-host-monitor.json"
 MUSIC_URL='https://music.mody.cloud/rest/ping.view?v=1.16.1&c=uptime-kuma&f=json'
 UNDO=0; [ "${1:-}" = --undo ] && UNDO=1
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT

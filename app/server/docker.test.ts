@@ -90,7 +90,7 @@ test('container details never include environment variables, command or other la
           Labels: { 'com.docker.compose.project': 'charlie', 'com.docker.compose.service': 'api', 'traefik.secret': 'SUPERSECRET' },
         },
         Args: ['--token', 'SUPERSECRET'],
-        Mounts: [{ Type: 'bind', Source: '/Volumes/Extreme/x', Destination: '/app/x', RW: true }],
+        Mounts: [{ Type: 'bind', Source: '/Volumes/SSD/x', Destination: '/app/x', RW: true }],
         NetworkSettings: { Networks: { charlie_default: { IPAddress: '172.20.0.5' } } },
       }),
     );

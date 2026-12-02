@@ -18,7 +18,7 @@ import { FileError, isRealDrive, type Root } from './files.ts';
  * (exiftool); when that is too small (older Sony bodies store 1616 px) the RAW is developed at half size
  * (LibRaw's dcraw_emu). Copies carry no metadata, so no GPS location leaves with a web download.
  *
- * The cache lives outside the drives (BERLINA_PREVIEW_DIR, a hidden folder on the Extreme SSD). A copy is named
+ * The cache lives outside the drives (BERLINA_PREVIEW_DIR: previews.dir in berlina.yaml, a hidden folder on a fast drive). A copy is named
  * after the drive, the path, the size and the modification time of its original, so an edited photo simply gets
  * a new copy and the old one ages out: the least recently used copies are removed once the cache passes its cap.
  *
@@ -79,8 +79,8 @@ export interface Preview {
 
 function cacheBase(): string {
   const dir = process.env.BERLINA_PREVIEW_DIR;
-  // The cache is on the Extreme SSD: when that is unplugged Docker binds an empty folder on the VM disk instead.
-  if (!dir || !isRealDrive(dir)) throw new FileError('Previews are not available right now: their drive (Extreme) is not connected.', 503);
+  // The cache is on a drive: when that is unplugged Docker binds an empty folder on the VM disk instead.
+  if (!dir || !isRealDrive(dir)) throw new FileError('Previews are not available right now: the drive that holds them is not connected.', 503);
   return dir;
 }
 

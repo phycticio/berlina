@@ -1,11 +1,13 @@
 #!/bin/bash
-# Creates Berlina's secrets on home.local, once. It never overwrites a secret that exists.
-# Run on the server:  bash /Volumes/Extreme/berlina.mody.es/scripts/gen-secrets.sh
+# Creates Berlina's secrets on the server, once. It never overwrites a secret that exists.
+# Run on the server:  bash <project_dir>/scripts/gen-secrets.sh
 set -euo pipefail
+. "$(dirname "$0")/lib/config.sh"
+config_need BERLINA_SECRETS
 export PATH="/Applications/Docker.app/Contents/Resources/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 AUTHELIA_IMAGE=authelia/authelia:4.39.20
-BASE="$HOME/berlina-control/secrets"
+BASE="$BERLINA_SECRETS"
 A="$BASE/authelia"; P="$BASE/app"
 umask 077
 mkdir -p "$A" "$P"

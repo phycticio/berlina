@@ -1,10 +1,10 @@
 #!/bin/bash
-# Turns on "Sign in with Berlina" in Immich (photos.mody.cloud). Run on home.local:
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/sso-immich.sh                 apply, password login kept as the fallback
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/sso-immich.sh --only-berlina  apply, password login off, the login page goes
+# Turns on "Sign in with Berlina" in Immich (photos.mody.cloud). Run on the server:
+#   bash <project_dir>/scripts/sso-immich.sh                 apply, password login kept as the fallback
+#   bash <project_dir>/scripts/sso-immich.sh --only-berlina  apply, password login off, the login page goes
 #                                                                               straight to Berlina (on since 2026-11-27)
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/sso-immich.sh --with-password same as no option
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/sso-immich.sh --undo          back to password login only
+#   bash <project_dir>/scripts/sso-immich.sh --with-password same as no option
+#   bash <project_dir>/scripts/sso-immich.sh --undo          back to password login only
 # None of them restarts Immich. If Berlina is ever down and nobody can get in:
 #   docker exec immich_server immich-admin enable-password-login
 # (the login form then shows at https://photos.mody.cloud/auth/login?autoLaunch=0).
@@ -18,10 +18,12 @@
 #   lets admins and family through.
 # - To call the API it adds a temporary admin API key straight into Immich's database and removes it
 #   again when the script ends, whatever happens. The key and the client secret are never printed.
-# The client secret comes from ~/berlina-control/secrets/immich (scripts/gen-secrets.sh).
+# The client secret comes from <control_dir>/secrets/immich (scripts/gen-secrets.sh).
 set -euo pipefail
+. "$(dirname "$0")/lib/config.sh"
+config_need BERLINA_SECRETS
 export PATH="/Applications/Docker.app/Contents/Resources/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-SECRET_FILE="$HOME/berlina-control/secrets/immich/oidc-client-immich.secret"
+SECRET_FILE="$BERLINA_SECRETS/immich/oidc-client-immich.secret"
 IMMICH=http://127.0.0.1:2283
 MODE=password
 case "${1:-}" in --undo) MODE=undo ;; --only-berlina) MODE=only ;; --with-password|"") ;; *) echo "unknown option $1" >&2; exit 1 ;; esac

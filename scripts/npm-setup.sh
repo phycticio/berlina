@@ -5,16 +5,18 @@
 #   auth.mody.cloud    -> host.docker.internal:9091  (wildcard certificate *.mody.cloud, #30)
 #   auth.phycticio.com -> host.docker.internal:9091  (Let's Encrypt, HTTP challenge)
 #
-# Run on the server:  bash /Volumes/Extreme/berlina.mody.es/scripts/npm-setup.sh
-# The NPM login comes from ~/berlina-control/secrets/npm/credentials.json ({"email","password"})
+# Run on the server:  bash <project_dir>/scripts/npm-setup.sh
+# The NPM login comes from <control_dir>/secrets/npm/credentials.json ({"email","password"})
 # when that file exists; otherwise it is asked for in the terminal.
 set -euo pipefail
+. "$(dirname "$0")/lib/config.sh"
+config_need BERLINA_SECRETS
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 
 NPM_URL="${NPM_URL:-http://127.0.0.1:81}"
 WILDCARD_MODY_CLOUD=30
 WILDCARD_MODY_ES=11
-CREDS="$HOME/berlina-control/secrets/npm/credentials.json"
+CREDS="$BERLINA_SECRETS/npm/credentials.json"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 die() { echo "ERROR: $*" >&2; exit 1; }

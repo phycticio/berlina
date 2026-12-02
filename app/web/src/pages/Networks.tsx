@@ -62,7 +62,7 @@ export function Networks() {
           Refresh
         </button>
       </div>
-      <p className="muted lead">Docker networks on home.local: who can talk to whom, and on which addresses.</p>
+      <p className="muted lead">Docker networks on the server: who can talk to whom, and on which addresses.</p>
       {error && <p className="error">{error}</p>}
       {!data && !error && <p className="muted">Loading…</p>}
       {data && p && (

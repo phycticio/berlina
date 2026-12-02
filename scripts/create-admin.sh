@@ -1,6 +1,6 @@
 #!/bin/bash
 # Creates the first Berlina admin (or sets a user's password if the user exists).
-# Run on the server, in a terminal:  bash /Volumes/Extreme/berlina.mody.es/scripts/create-admin.sh
+# Run on the server, in a terminal:  bash <project_dir>/scripts/create-admin.sh
 # The password is read from this terminal and handed to the container in an environment variable;
 # it never appears in a command line or a file.
 set -euo pipefail

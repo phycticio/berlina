@@ -1,17 +1,17 @@
 #!/bin/bash
 # Puts Berlina's login in front of the Nginx Proxy Manager admin (npm.mody.cloud) and closes NPM's admin
 # port 81 to the LAN. NPM's own login stays, so you log in twice: Berlina (admins, second factor), then NPM.
-# Run on home.local:
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/sso-npm.sh          apply (every site down ~5-10 s, Kuma ~30 s)
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/sso-npm.sh --undo   as before: no Berlina login, port 81 open to the LAN
+# Run on the server:
+#   bash <project_dir>/scripts/sso-npm.sh          apply (every site down ~5-10 s, Kuma ~30 s)
+#   bash <project_dir>/scripts/sso-npm.sh --undo   as before: no Berlina login, port 81 open to the LAN
 #
 # What it does:
 # 1. NPM host npm.mody.cloud: every path goes through Authelia first (forward-auth, admins only, 2FA);
-#    the old host settings are saved in ~/berlina-control/backups/npm-host-npm.json (the undo uses them).
+#    the old host settings are saved in <control_dir>/backups/npm-host-npm.json (the undo uses them).
 #    No NPM restart for this part.
 # 2. Port 81 (NPM's admin and API) was published on every interface, so anyone on the home Wi-Fi reached
 #    NPM's login at http://192.168.1.120:81 without Berlina. It is now published on 127.0.0.1 only
-#    (~/web/npm/compose.yml, backup compose.yml.before-berlina-npm) and NPM is recreated. Still works:
+#    (apps.npm/compose.yml, backup compose.yml.before-berlina-npm) and NPM is recreated. Still works:
 #    scripts on the Mac (127.0.0.1:81) and containers (host.docker.internal:81, e.g. mody.cloud's app);
 #    tested with a throwaway container on 2026-11-27.
 # 3. Kuma's "Nginx Proxy Manager" monitor checked https://npm.mody.cloud, which now ends on Berlina's
@@ -21,12 +21,14 @@
 # mark every site DOWN and wake Charlie's Jellyfin alert agent.
 # Nothing secret (the NPM login) is printed.
 set -euo pipefail
+. "$(dirname "$0")/lib/config.sh"
+config_need BERLINA_SECRETS BERLINA_CONTROL APP_UPTIME_KUMA APP_NPM
 export PATH="/Applications/Docker.app/Contents/Resources/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-KUMA=/Users/javo/web/uptime-kuma
-NPMDIR=/Users/javo/web/npm
+KUMA="$APP_UPTIME_KUMA"
+NPMDIR="$APP_NPM"
 NPM_URL=http://127.0.0.1:81
-CREDS="$HOME/berlina-control/secrets/npm/credentials.json"
-SAVED="$HOME/berlina-control/backups/npm-host-npm.json"
+CREDS="$BERLINA_SECRETS/npm/credentials.json"
+SAVED="$BERLINA_CONTROL/backups/npm-host-npm.json"
 DOMAIN=npm.mody.cloud
 OLD_MONITOR_URL=https://npm.mody.cloud
 NEW_MONITOR_URL=http://10.253.54.2:81/api/   # NPM on kuma_auth (scripts/sso-kuma.sh)

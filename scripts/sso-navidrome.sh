@@ -1,8 +1,8 @@
 #!/bin/bash
 # Puts Navidrome's web UI behind Berlina's login (Authelia forward-auth) on music.mody.cloud only.
-# Run on home.local:
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/sso-navidrome.sh          apply (Navidrome is recreated: ~10 s down)
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/sso-navidrome.sh --undo   back to Navidrome's own login on both hostnames
+# Run on the server:
+#   bash <project_dir>/scripts/sso-navidrome.sh          apply (Navidrome is recreated: ~10 s down)
+#   bash <project_dir>/scripts/sso-navidrome.sh --undo   back to Navidrome's own login on both hostnames
 #
 # How it stays safe: Navidrome trusts the Remote-User header ONLY from NPM's address on a private
 # Docker network that has just NPM and Navidrome on it (navidrome_auth, internal, 10.253.53.0/29).
@@ -13,20 +13,22 @@
 #
 # What it does:
 # 1. Creates the network and attaches proxy_app to it live (no NPM restart). NPM's compose.yml
-#    (~/web/npm, backup compose.yml.before-berlina-navidrome) lists it too, for the next recreate.
-# 2. Navidrome (~/web/navidrome; backups compose.yml/.env/navidrome.db .before-sso): joins the network
+#    (apps.npm, backup compose.yml.before-berlina-navidrome) lists it too, for the next recreate.
+# 2. Navidrome (apps.navidrome; backups compose.yml/.env/navidrome.db .before-sso): joins the network
 #    at 10.253.53.3, trusts 10.253.53.2 (NPM), ND_BASEURL becomes https://music.mody.cloud, logging out
 #    goes to Authelia's logout, and the account "javotroya" is renamed "javo" (its Berlina name).
 # 3. NPM: music.mody.cloud forwards to 10.253.53.3:4533 with the forward-auth config below;
 #    music.phycticio.com answers with a permanent redirect to music.mody.cloud.
-# The NPM login comes from ~/berlina-control/secrets/npm/credentials.json; nothing secret is printed.
+# The NPM login comes from <control_dir>/secrets/npm/credentials.json; nothing secret is printed.
 set -euo pipefail
+. "$(dirname "$0")/lib/config.sh"
+config_need BERLINA_SECRETS APP_NAVIDROME APP_NPM
 export PATH="/Applications/Docker.app/Contents/Resources/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-ND=/Users/javo/web/navidrome
-NPMDIR=/Users/javo/web/npm
+ND="$APP_NAVIDROME"
+NPMDIR="$APP_NPM"
 NET=navidrome_auth SUBNET=10.253.53.0/29 NPM_IP=10.253.53.2 ND_IP=10.253.53.3
 NPM_URL=http://127.0.0.1:81
-CREDS="$HOME/berlina-control/secrets/npm/credentials.json"
+CREDS="$BERLINA_SECRETS/npm/credentials.json"
 OLD_USER=javotroya NEW_USER=javo
 UNDO=0; [ "${1:-}" = --undo ] && UNDO=1
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT

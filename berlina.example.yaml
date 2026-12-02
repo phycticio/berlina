@@ -1,0 +1,45 @@
+# Berlina's settings for one server: where things are on it. Copy this file to berlina.yaml (not in git)
+# and edit it. scripts/config.mjs turns berlina.yaml into compose.override.yaml (merged by Docker Compose)
+# and .config.env (read by the scripts); scripts/deploy.sh runs it first. Never edit those two by hand.
+
+server:
+  ssh: home.example                       # where scripts/deploy.sh copies the project (an ssh host)
+  project_dir: /Volumes/SSD/berlina       # the project folder on the server
+  control_dir: /Users/me/berlina-control  # outside the project: secrets/, status/, logs/, backups/, bin/
+
+# Drives in the file manager, in this order. Each is mounted in the app at /files/<id>.
+#   id:             lowercase letters, digits and "-"; used in links, so don't change it later
+#   name:           shown in the file manager
+#   path:           where the drive is on the server
+#   writable:       false mounts it read-only
+#   charlie_policy: who can see what comes from Charlie's policy.json (needs apps.charlie_control)
+drives:
+  - id: media
+    name: Media
+    path: /Volumes/Media
+    writable: true
+  - id: shared
+    name: Shared
+    path: /Volumes/Shared
+    writable: true
+    charlie_policy: true
+  - id: archive
+    name: Archive
+    path: /Volumes/Archive
+    writable: false
+
+# Small copies of photos for the file browser (app/server/previews.ts). Put it on a fast drive.
+previews:
+  dir: /Volumes/SSD/.berlina-previews
+  max_bytes: 53687091200   # 50 GB; the least recently used copies go first
+
+# Other apps on the server. Berlina's scripts set them up or read their state; leave out the ones you don't run.
+apps:
+  charlie_control: /Users/me/charlie-control   # Charlie's control folder: Elements policy, Jellyfin status
+  charlie: /Volumes/SSD/charlie                 # Charlie's project folder (scripts/sso-charlie.sh)
+  npm: /Users/me/web/npm                        # Nginx Proxy Manager's compose folder
+  uptime_kuma: /Users/me/web/uptime-kuma
+  navidrome: /Users/me/web/navidrome
+  akaunting: /Users/me/web/akaunting
+  mody_cloud: /Volumes/SSD/mody.cloud           # mody.cloud's project folder (its .env names the Kuma URL)
+  jellyfin_data: /Users/me/Library/Application Support/jellyfin   # Jellyfin's data folder (it runs on the Mac)

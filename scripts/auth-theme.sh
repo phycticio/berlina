@@ -7,13 +7,15 @@
 # does not restart. Only the marked block in each host's advanced config is touched; anything else is kept.
 #
 # Run on the server (deploy Berlina first, so the files exist):
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/auth-theme.sh          switch it on (running it again is harmless)
-#   bash /Volumes/Extreme/berlina.mody.es/scripts/auth-theme.sh --undo   Authelia's own look again
+#   bash <project_dir>/scripts/auth-theme.sh          switch it on (running it again is harmless)
+#   bash <project_dir>/scripts/auth-theme.sh --undo   Authelia's own look again
 set -euo pipefail
+. "$(dirname "$0")/lib/config.sh"
+config_need BERLINA_SECRETS
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 
 NPM_URL="${NPM_URL:-http://127.0.0.1:81}"
-CREDS="$HOME/berlina-control/secrets/npm/credentials.json"
+CREDS="$BERLINA_SECRETS/npm/credentials.json"
 DOMAINS=(auth.mody.es auth.mody.cloud auth.phycticio.com)
 BEGIN='# >>> berlina-theme (scripts/auth-theme.sh)'
 END='# <<< berlina-theme'

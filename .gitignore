@@ -4,3 +4,7 @@ dist/
 *.before-*
 .DS_Store
 PRIVATE.md
+# This server's settings and the files generated from them (scripts/config.mjs)
+berlina.yaml
+compose.override.yaml
+.config.env
