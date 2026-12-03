@@ -11,6 +11,8 @@ services:
     image: berlina-app:0.1.0
     container_name: berlina_app
     restart: unless-stopped
+    # About 70 MB of its own; file work (zips, previews) adds page cache that the limit keeps in check.
+    mem_limit: 1g
     ports:
       - "127.0.0.1:8400:8400"
     environment:
@@ -71,6 +73,8 @@ services:
     image: authelia/authelia:4.39.20
     container_name: berlina_authelia
     restart: unless-stopped
+    # About 25-60 MB; each argon2id password check briefly needs 64 MB.
+    mem_limit: 384m
     # Run as the same uid as the app (node, 1000): no root entrypoint, and the users file the
     # app writes (mode 640) is readable. The data volume was chowned to 1000 once at install.
     user: "1000:1000"
