@@ -317,6 +317,37 @@ The Beatport / YouTube playlist → YouTube Music review page from the `scrapper
   - the `:root` tokens and the "Sidebar layout" section of `app/web/src/styles.css` → `scrapper/webapp/static/app.css`.
   - NPM passes `Remote-Name` too, for the name shown under the sidebar.
 
+## Money (phase 8, installed 2026-12-03)
+
+Ghostfolio (funds) and Firefly III (accounts, spending, projects) for the household. The design and the steps still to
+do are in [PLAN-money.md](PLAN-money.md).
+
+| | |
+|---|---|
+| Sites | `investments.mody.es` (Ghostfolio, NPM host #31) and `money.mody.es` (Firefly III, #32), certificate #11 |
+| Who | `admins` and `money-write`, always with a second factor (Authelia). That one login opens both apps, each as its one shared household account. |
+| Stack | Compose project `money` in `<project_dir>/money`: `money_postgres` (both databases), `money_redis`, `money_ghostfolio` (`127.0.0.1:8430`), `money_firefly` (no port) behind `money_gate` (`127.0.0.1:8431`), `money_cron`, and `money_importer` (`127.0.0.1:8432`, only with `--profile import`) |
+| Networks | Fixed subnets `10.253.60.0/28` (backend, no internet) and `10.253.61.0/28`: Docker's automatic address pools are used up on this server |
+| Secrets | `<control_dir>/secrets/money/`: `postgres.env`, `ghostfolio.env`, `firefly.env`, `valkey.conf`, `gate.env` (the gate's secret and the household Firefly account), `ghostfolio-security.token` (the household Ghostfolio login). Created once by `scripts/money-up.sh`; the token by hand. |
+| Backups | `money_cron` dumps both databases at 03:45 to `<control_dir>/backups/money/` (14 kept, mode 600). Firefly's own cron runs at 03:15. |
+| Monitors | Kuma "Ghostfolio" (`:8430/api/v1/health`) and "Firefly III" (`:8431/health`), copies of the Akaunting monitor |
+
+- **Start or update:** `bash <project_dir>/scripts/money-up.sh` on the server (after `scripts/deploy.sh` copied the files). It checks health, that the ports answer on 127.0.0.1 only, and makes a test dump.
+- **NPM hosts and monitors:** `bash <project_dir>/scripts/money-setup.sh` (`--undo` removes them). Authelia's rule for both hosts must be deployed first (restart Authelia after deploying a change to `authelia/configuration.yml`).
+- **One login (since 2026-12-03).** After Authelia:
+  - **Firefly** trusts the `Remote-User` header (`remote_user_guard`). Its port is reachable from every container, so Firefly has no port of its own: `money_gate` (nginx, `money/gate/`) sits in front on `:8431` and adds `Remote-User` (the household account, from `gate.env`) only when the request carries the gate's secret, which NPM sends after Authelia. A made-up header gets the login redirect; `money-up.sh` checks that. The API still needs a token.
+  - **Ghostfolio:** `https://investments.mody.es/` serves a small page that asks `/berlina-sso/token` (behind Authelia, and only with the `X-Berlina-SSO` header) for a session. NPM swaps the household security token for it server side and the page stores it where Ghostfolio keeps its own (`auth-token`). If a Ghostfolio update renames that, its own sign-in page comes back (paste the security token) and nothing else breaks. Signing out of Ghostfolio leaves its landing page; open the site again to sign back in.
+  - Both secrets are in NPM's advanced config (`scripts/money-setup.sh` writes them), next to the certificates' keys. Changing the security token or `gate.env` means running `money-setup.sh` again.
+- Sign-up is off in Ghostfolio, and Firefly makes no account but the household one.
+- **Importing bank files:** `docker compose --profile import up -d importer` in `<project_dir>/money`, then `ssh -L 8432:127.0.0.1:8432 home.local` and open `http://localhost:8432`. Stop it again afterwards (`docker compose stop importer`).
+- **Memory:** about 600 MB in all. Ghostfolio needs its 1 GB limit (Node's heap is set to 640 MB).
+- **From Akaunting (2026-12-03):** the household ledger (2 years: 9 accounts, 3,105 entries, 80 transfers) was copied into Firefly with `scripts/money-migrate-akaunting.py` (`plan`, `run`, `verify`). Akaunting is only read and stays as it is until the household has moved over.
+  - 133 Akaunting categories became 27. Projects became tags (one per project). Every copied entry has the tag `akaunting`, and its notes keep the original category. The mapping is private: `<control_dir>/money/akaunting-map.json`.
+  - `verify` checked every account's balance on every day with entries: all equal.
+  - `run` can be repeated: it brings over only entries added to Akaunting since, such as the ones Charlie's Akaunting agent still records. Changes to or deletions of entries already copied are not synced.
+  - It uses the Firefly token `migracion-akaunting` (`<control_dir>/secrets/money/firefly-migration.token`). Revoke it in Firefly (Options → Profile → OAuth) once Akaunting is retired.
+  - One entry with amount 0 was skipped (Firefly refuses it; it changes no balance).
+
 ## Server page (admins)
 
 The launchd job `es.mody.berlina.host-status` runs every 5 minutes and at load. It runs `/usr/bin/python3 -I <control_dir>/bin/host-status.py`, from the source `local/host-status.py`, and logs to `<control_dir>/logs/host-status.log`.

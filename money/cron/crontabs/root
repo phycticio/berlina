@@ -1,0 +1,5 @@
+# money_cron (busybox crond, Europe/Madrid). Scripts are in /money-cron, secrets read-only in /secrets.
+# Firefly III: recurring transactions, bills and automatic budgets, once a day.
+15 3 * * * sh /money-cron/firefly-cron.sh
+# Nightly dump of both databases to <control_dir>/backups/money (14 kept).
+45 3 * * * sh /money-cron/dump.sh

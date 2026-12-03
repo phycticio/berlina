@@ -21,7 +21,10 @@ export const APPS: HomeApp[] = [
   { id: 'kuma', name: 'Uptime Kuma', url: 'https://monitor.mody.cloud', description: 'Uptime monitors and alerts', groups: ['admins'], sso: true },
   { id: 'npm', name: 'Nginx Proxy Manager', url: 'https://npm.mody.cloud', description: 'Domains, proxy hosts and certificates', groups: ['admins'], sso: false },
   { id: 'converter', name: 'Converter', url: 'https://converter.mody.es', description: 'Beatport and YouTube playlists to tagged MP3s', groups: ['admins', 'converter-read', 'converter-write'], sso: true, sameTab: true },
-  { id: 'akaunting', name: 'Akaunting', url: 'https://crm.mody.es', description: "Mody Solutions' accounts", groups: ['admins'], sso: false },
+  { id: 'akaunting', name: 'Akaunting', url: 'https://crm.mody.es', description: 'Cuentas del hogar (antiguo: migrado a Money el 2026-12-03)', groups: ['admins'], sso: false },
+  // Money (PLAN-money.md): Berlina's login, then the app's own household login.
+  { id: 'ghostfolio', name: 'Investments', url: 'https://investments.mody.es', description: 'Funds and portfolio (Ghostfolio)', groups: ['admins', 'money-write'], sso: true },
+  { id: 'firefly', name: 'Money', url: 'https://money.mody.es', description: 'Accounts, spending and projects (Firefly III)', groups: ['admins', 'money-write'], sso: true },
 ];
 
 export function appsFor(groups: Group[]): HomeApp[] {

@@ -60,6 +60,12 @@ access_control:
     - domain: crm.mody.es
       subject: group:admins
       policy: two_factor
+    # Money apps (scripts/money-setup.sh, PLAN-money.md): Ghostfolio and Firefly III, each with its own
+    # login after this one. Financial data: admins and money-write, always with a second factor.
+    # money-read is only for Berlina's Money page, never these two hosts.
+    - domain: ['investments.mody.es', 'money.mody.es']
+      subject: [['group:admins'], ['group:money-write']]
+      policy: two_factor
     # converter.mody.es (scrapper project, deploy/setup-proxy.sh): per-user read and write.
     # converter-write (and admins) may change things; converter-read only GET/HEAD, so its
     # POST/PUT fall through to the deny below. The app checks Remote-Groups as well.

@@ -8,8 +8,9 @@ import { hashPassword, passwordProblem } from './passwords.ts';
  * admins: everything, with 2FA. family: the home apps.
  * App-only groups (no drives, nothing else; combine them): charlie = Charlie, jellyfin = Jellyfin,
  * navidrome = Navidrome (music).
+ * money-write = Ghostfolio and Firefly III (second factor) and Berlina's Money page; money-read = the Money page only.
  */
-export const GROUPS = ['admins', 'family', 'charlie', 'jellyfin', 'navidrome', 'converter-read', 'converter-write'] as const;
+export const GROUPS = ['admins', 'family', 'charlie', 'jellyfin', 'navidrome', 'converter-read', 'converter-write', 'money-read', 'money-write'] as const;
 export type Group = (typeof GROUPS)[number];
 
 export interface User {

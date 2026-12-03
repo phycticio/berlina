@@ -1,0 +1,185 @@
+# Money stack (PLAN-money.md): Ghostfolio (investments.mody.es) and Firefly III (money.mody.es), one Postgres for
+# both, Valkey for Ghostfolio, a cron container (Firefly's daily cron and the nightly dump), and Firefly's data
+# importer, which only runs when asked (profile "import").
+# Started on the server by scripts/money-up.sh, which writes ./.env (paths only, no secrets):
+#   MONEY_SECRETS = <control_dir>/secrets/money   (env files and valkey.conf, mode 600)
+#   MONEY_BACKUPS = <control_dir>/backups/money
+# NPM reaches Ghostfolio and Firefly at host.docker.internal:8430/8431 (loopback only), behind Authelia
+# (scripts/money-setup.sh). Berlina and Kuma talk to them the same way, never through NPM.
+# One login (Authelia's) opens both apps: Firefly trusts a header that only the gate adds (gate/), and NPM signs
+# Ghostfolio in with its security token (scripts/money-setup.sh). See PLAN-money.md → Login.
+name: money
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  postgres:
+    <<: *hardening
+    image: postgres:16.16-alpine
+    container_name: money_postgres
+    mem_limit: 256m
+    shm_size: 64mb
+    env_file: ${MONEY_SECRETS}/postgres.env
+    environment:
+      TZ: Europe/Madrid
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      # Creates the ghostfolio and firefly roles and databases on the first start (empty volume) only.
+      - ./postgres-init.sh:/docker-entrypoint-initdb.d/10-money.sh:ro
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  redis:
+    <<: *hardening
+    image: valkey/valkey:9.0.8-alpine
+    container_name: money_redis
+    mem_limit: 64m
+    user: "999:999"   # the image's valkey user, so the entrypoint needn't switch users (all capabilities are dropped)
+    # A cache and job queue for Ghostfolio: 48 MB at most, no disk snapshots. The password is in valkey.conf.
+    command: ["valkey-server", "/etc/valkey/valkey.conf", "--maxmemory", "48mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
+    volumes:
+      - ${MONEY_SECRETS}/valkey.conf:/etc/valkey/valkey.conf:ro
+    networks: [backend]
+    read_only: true
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli -a \"$$(sed -n 's/^requirepass //p' /etc/valkey/valkey.conf)\" --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  ghostfolio:
+    <<: *hardening
+    image: ghostfolio/ghostfolio:3.102.0
+    container_name: money_ghostfolio
+    # Node takes half of the container limit as its heap by default; Ghostfolio 3 needs more than 256 MB just to
+    # start (it crashed with 512m), so the limit is 1 GB and the heap is set explicitly.
+    mem_limit: 1g
+    env_file: ${MONEY_SECRETS}/ghostfolio.env   # DATABASE_URL, REDIS_PASSWORD, ACCESS_TOKEN_SALT, JWT_SECRET_KEY
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=640
+      ROOT_URL: https://investments.mody.es
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      TZ: Europe/Madrid
+    ports:
+      - "127.0.0.1:8430:3333"
+    networks: [backend, default]   # default: internet, for prices (Yahoo)
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:3333/api/v1/health || wget -qO- http://localhost:3333/api/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  firefly:
+    <<: *hardening
+    image: fireflyiii/core:version-6.7.15
+    container_name: money_firefly
+    mem_limit: 384m
+    env_file: ${MONEY_SECRETS}/firefly.env   # APP_KEY, DB_PASSWORD, STATIC_CRON_TOKEN
+    environment:
+      APP_ENV: production
+      APP_URL: https://money.mody.es
+      TRUSTED_PROXIES: "**"
+      TZ: Europe/Madrid
+      DEFAULT_LANGUAGE: es_ES
+      DEFAULT_LOCALE: equal
+      DB_CONNECTION: pgsql
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_DATABASE: firefly
+      DB_USERNAME: firefly
+      # No email by design: Firefly's mails go to its log.
+      MAIL_MAILER: log
+      LOG_CHANNEL: stdout
+      APP_LOG_LEVEL: notice
+      # No login of its own: Firefly signs in whoever the Remote-User header names. Only the gate below sets it,
+      # and only for requests NPM let through after Authelia. The API still needs a token (Passport).
+      AUTHENTICATION_GUARD: remote_user_guard
+      AUTHENTICATION_GUARD_HEADER: HTTP_REMOTE_USER
+      CUSTOM_LOGOUT_URL: https://berlina.mody.es
+    volumes:
+      - firefly_upload:/var/www/html/storage/upload
+    # No port: everything goes through the gate (127.0.0.1:8431).
+    networks: [backend, default]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  gate:
+    <<: *hardening
+    image: nginx:1.31.6-alpine
+    container_name: money_gate
+    mem_limit: 32m
+    env_file: ${MONEY_SECRETS}/gate.env   # MONEY_GATE_SECRET, FIREFLY_REMOTE_USER
+    volumes:
+      - ./gate/firefly.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./gate/05-require-secret.sh:/docker-entrypoint.d/05-require-secret.sh:ro
+    ports:
+      - "127.0.0.1:8431:8080"
+    networks: [default]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETGID, SETUID]   # nginx's master starts its workers as the nginx user
+    depends_on: [firefly]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  cron:
+    <<: *hardening
+    image: postgres:16.16-alpine
+    container_name: money_cron
+    mem_limit: 64m
+    entrypoint: ["crond", "-f", "-l", "8", "-c", "/money-cron/crontabs"]
+    environment:
+      TZ: Europe/Madrid
+    volumes:
+      - ./cron:/money-cron:ro
+      - ${MONEY_SECRETS}:/secrets:ro
+      - ${MONEY_BACKUPS}:/backups
+    networks: [backend]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  importer:
+    <<: *hardening
+    image: fireflyiii/data-importer:version-2.3.8
+    container_name: money_importer
+    profiles: ["import"]   # docker compose --profile import up -d importer; stop it again when done
+    mem_limit: 192m
+    environment:
+      FIREFLY_III_URL: http://firefly:8080
+      VANITY_URL: https://money.mody.es
+      TZ: Europe/Madrid
+    # Opened through an SSH tunnel only: ssh -L 8432:127.0.0.1:8432 home.local, then http://localhost:8432
+    ports:
+      - "127.0.0.1:8432:8080"
+    networks: [backend, default]
+
+# Fixed small subnets: Docker's automatic pools are used up on this server (37 networks), like the
+# 10.253.53-57.x ones other projects already use.
+networks:
+  default:
+    ipam:
+      config: [{ subnet: 10.253.61.0/28 }]
+  backend:
+    internal: true   # Postgres and Valkey: no internet, no other project
+    ipam:
+      config: [{ subnet: 10.253.60.0/28 }]
+
+volumes:
+  postgres_data:
+  firefly_upload:

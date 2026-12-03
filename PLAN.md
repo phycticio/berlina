@@ -185,6 +185,7 @@ Every forward-auth host gets the same NPM "Advanced" snippet (`auth_request` to 
 | 5 | **SSO rollout**: Charlie (**switched on 2026-11-26**, tried 2026-11-27, **Berlina only since 2026-11-27**) → Immich (**switched on 2026-11-27**, **Berlina only since 2026-11-27**; to be tried as each person; see README) → Jellyfin (**switched on 2026-11-27**, to be tried; see README) → Navidrome (**switched on 2026-11-27**, music.mody.cloud only; see README) → Kuma (**switched on 2026-11-27**, Berlina login only, Kuma's own login off; see README) → NPM admin (**switched on 2026-11-27**, Berlina login + NPM's own; port 81 loopback only; see README) → Akaunting (**switched on 2026-11-27**, Berlina login + Akaunting's own; port 8080 loopback only; see README) | Each app is checked in a private window as each user, and its fallback login is then turned off where possible |
 | 6 | **Ops**: Kuma monitors for Berlina and Authelia, a backup of the SQLite database and Authelia's storage (add to `backup.sh`), README, and a link from Charlie | Ops checklist done |
 | 7 | **Container monitoring** (Portainer / Docker Desktop read features, history, NPM access logs). Plan: [PLAN-containers.md](PLAN-containers.md) | See that plan's steps |
+| 8 | **Money**: Ghostfolio (funds) and Firefly III (accounts, spending, projects) behind Berlina's login, and a Money page with charts and forecasts. Plan: [PLAN-money.md](PLAN-money.md) (written 2026-12-03) | See that plan's steps |
 
 ## Code and deployment
 
