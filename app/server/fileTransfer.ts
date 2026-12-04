@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream, type ReadStream } from 'node:fs';
 import { lstat, mkdir, readdir, rename, rm, rmdir, stat, unlink, utimes } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { Transform } from 'node:stream';
@@ -21,23 +21,53 @@ interface WalkFile {
 
 /**
  * Everything in a folder that the person may read, without hidden names. Symlinks are skipped, so nothing
- * outside the folder is ever included.
+ * outside the folder is ever included. A budget stops the walk early: when the download it is for was
+ * abandoned, or when it grows past what one zip should hold.
  */
-export async function walk(viewer: Viewer, root: Root, rules: Rule[], abs: string, realRel: string, below = '', out = { files: [] as WalkFile[], dirs: [] as string[] }) {
+export async function walk(viewer: Viewer, root: Root, rules: Rule[], abs: string, realRel: string, below = '', out = { files: [] as WalkFile[], dirs: [] as string[] }, budget?: ZipBudget) {
   out.dirs.push(below);
   for (const d of await readdir(abs, { withFileTypes: true })) {
+    budget?.check();
     const childRel = joinRel(realRel, d.name);
     const access = accessFor(viewer, root, childRel, rules);
     if (access === 'none') continue;
     const childAbs = join(abs, d.name);
     const childBelow = joinRel(below, d.name);
-    if (d.isDirectory()) await walk(viewer, root, rules, childAbs, childRel, childBelow, out);
+    if (d.isDirectory()) await walk(viewer, root, rules, childAbs, childRel, childBelow, out, budget);
     else if (d.isFile() && access !== 'list') {
       const st = await lstat(childAbs);
+      budget?.take(st.size);
       out.files.push({ abs: childAbs, rel: childBelow, size: st.size, mtime: st.mtime });
     }
   }
   return out;
+}
+
+/** The most one zip may hold. A whole drive as one zip (116,608 files, 3.9 TB on 2026-12-03) is never useful. */
+const zipMaxFiles = () => Number(process.env.BERLINA_ZIP_MAX_FILES) || 20_000;
+const zipMaxBytes = () => Number(process.env.BERLINA_ZIP_MAX_BYTES) || 100 * 1024 ** 3;
+
+export class ZipBudget {
+  files = 0;
+  bytes = 0;
+  readonly signal: AbortSignal | undefined;
+  constructor(signal?: AbortSignal) {
+    this.signal = signal;
+  }
+  check() {
+    if (this.signal?.aborted) throw new FileError('The download was cancelled.', 499);
+  }
+  take(size: number) {
+    this.check();
+    this.files += 1;
+    this.bytes += size;
+    if (this.files > zipMaxFiles() || this.bytes > zipMaxBytes()) {
+      throw new FileError(
+        `That is too much for one zip (the limit is ${zipMaxFiles().toLocaleString('en')} files or ${Math.round(zipMaxBytes() / 1024 ** 3)} GB). Open the folder and download smaller parts.`,
+        413,
+      );
+    }
+  }
 }
 
 // ---------------------------------------------------------------- download
@@ -149,12 +179,45 @@ export interface ZipPart {
   as: string;
 }
 
+/** Walks every part as a zip would, so a selection that is too big is refused before anything is sent. */
+async function zipContents(parts: ZipPart[], budget: ZipBudget) {
+  const out: Array<{ part: ZipPart; isDir: boolean; files: WalkFile[]; dirs: string[] }> = [];
+  for (const p of parts) {
+    const st = await stat(p.item.abs);
+    if (st.isDirectory()) out.push({ part: p, isDir: true, ...(await walk(p.viewer, p.root, p.item.rules, p.item.abs, p.item.realRel, '', undefined, budget)) });
+    else if (st.isFile()) {
+      budget.take(st.size);
+      out.push({ part: p, isDir: false, files: [{ abs: p.item.abs, rel: '', size: st.size, mtime: st.mtime }], dirs: [] });
+    }
+  }
+  return out;
+}
+
 /**
  * Files and folders as one zip named `<name>.zip`, streamed as it is made. Files are stored, not compressed
  * (media doesn't shrink). Two parts with the same name get " (2)", " (3)"…
+ *
+ * When the person gives up (cancels, closes the tab), everything stops: the walk, and the file being read.
+ * Each file is opened only when its turn comes, with the size the walk saw: no stat storm on the drive.
  */
 export async function sendZip(req: FastifyRequest, reply: FastifyReply, name: string, parts: ZipPart[], who: Downloader) {
+  const gaveUp = new AbortController();
+  reply.raw.on('close', () => reply.raw.writableFinished || gaveUp.abort());
+  const contents = await zipContents(parts, new ZipBudget(gaveUp.signal));
+
   const zip = new ZipFile();
+  let reading: ReadStream | null = null;
+  const stop = () => {
+    reading?.destroy();
+    reading = null;
+  };
+  gaveUp.signal.addEventListener('abort', stop, { once: true });
+  zip.on('error', (err: Error) => {
+    req.log.warn({ err: err.message, zip: name }, 'zip stopped');
+    stop();
+    reply.raw.destroy();
+  });
+
   const used = new Set<string>();
   const unique = (n: string) => {
     let out = n;
@@ -164,26 +227,26 @@ export async function sendZip(req: FastifyRequest, reply: FastifyReply, name: st
   };
   let count = 0;
   let total = 0;
-  const add = (abs: string, entry: string, mtime: Date) => {
+  const add = (f: WalkFile, entry: string) => {
     try {
-      zip.addFile(abs, entry, { compress: false, mtime });
+      zip.addReadStreamLazy(entry, { compress: false, mtime: f.mtime, size: f.size }, (cb) => {
+        if (gaveUp.signal.aborted) return;
+        reading = createReadStream(f.abs);
+        cb(null, reading);
+      });
+      count += 1;
+      total += f.size;
     } catch {
       /* a name zip can't hold */
     }
   };
-  for (const p of parts) {
-    const st = await stat(p.item.abs);
-    const top = unique(p.as);
-    if (st.isDirectory()) {
-      const { files, dirs } = await walk(p.viewer, p.root, p.item.rules, p.item.abs, p.item.realRel);
-      for (const d of dirs) zip.addEmptyDirectory(d ? `${top}/${d}` : top);
-      for (const f of files) add(f.abs, `${top}/${f.rel}`, f.mtime);
-      count += files.length;
-      total += files.reduce((n, f) => n + f.size, 0);
-    } else if (st.isFile()) {
-      add(p.item.abs, top, st.mtime);
-      count += 1;
-      total += st.size;
+  for (const c of contents) {
+    const top = unique(c.part.as);
+    if (c.isDir) {
+      for (const d of c.dirs) zip.addEmptyDirectory(d ? `${top}/${d}` : top);
+      for (const f of c.files) add(f, `${top}/${f.rel}`);
+    } else {
+      for (const f of c.files) add(f, top);
     }
   }
   const target = parts.length === 1 ? `${parts[0]!.root.id}:${parts[0]!.item.realRel}` : `${parts.length} items`;
@@ -376,12 +439,13 @@ function cleanNames(value: unknown): string[] {
 export async function prepareZip(viewer: Viewer, root: Root, folderValue: unknown, namesValue: unknown) {
   const folder = (await openItem(viewer, root, folderValue ?? '', 'list')).rel;
   const names = cleanNames(namesValue);
-  await selection(viewer, root, folder, names);
+  const budget = new ZipBudget();
+  await zipContents(await selection(viewer, root, folder, names), budget);
   const now = Date.now();
   for (const [id, t] of tickets) if (t.expires < now) tickets.delete(id);
   const id = randomBytes(18).toString('base64url');
   tickets.set(id, { username: viewer.username, root: root.id, folder, names, expires: now + TICKET_MS });
-  return { url: `/api/files/zip/${id}`, items: names.length };
+  return { url: `/api/files/zip/${id}`, items: names.length, files: budget.files, size: budget.bytes };
 }
 
 export async function sendPreparedZip(req: FastifyRequest, reply: FastifyReply, viewer: Viewer, roots: (id: string) => Root, id: string) {

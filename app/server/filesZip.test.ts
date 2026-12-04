@@ -98,3 +98,30 @@ test('asking for a zip needs the CSRF token, and unknown tickets are refused', a
   assert.equal((await get('mariana', '/api/files/zip/not-a-ticket')).statusCode, 404);
   assert.equal((await app.inject({ method: 'GET', url: '/api/files/zip/not-a-ticket' })).statusCode, 401);
 });
+
+test('a selection too big for one zip is refused before anything is sent', async () => {
+  process.env.BERLINA_ZIP_MAX_FILES = '2';
+  try {
+    const res = await post('mariana', { root: 'movies', folder: 'Shoot', names: ['a.txt', 'Day 2', 'c.jpg'] });
+    assert.equal(res.statusCode, 413, res.body);
+    assert.match(res.json().error, /too much for one zip/);
+    const folder = await get('javo', '/api/files/download?root=movies&p=' + Buffer.from('Shoot').toString('base64url'));
+    assert.equal(folder.statusCode, 413, 'a folder link is held to the same limit');
+    const ok = await post('mariana', { root: 'movies', folder: 'Shoot', names: ['a.txt', 'Day 2'] });
+    assert.equal(ok.statusCode, 200, ok.body);
+    assert.deepEqual({ files: ok.json().files, size: ok.json().size }, { files: 2, size: 12 });
+  } finally {
+    delete process.env.BERLINA_ZIP_MAX_FILES;
+  }
+});
+
+test('a walk stops as soon as the download is abandoned', async () => {
+  const { ZipBudget, walk } = await import('./fileTransfer.ts');
+  const { allRoots, openItem } = await import('./files.ts');
+  const gaveUp = new AbortController();
+  gaveUp.abort();
+  const viewer = { username: 'javo', isAdmin: true, groups: ['admins'] };
+  const root = allRoots().find((r) => r.id === 'movies')!;
+  const item = await openItem(viewer, root, 'Shoot', 'read');
+  await assert.rejects(walk(viewer, root, item.rules, item.abs, item.realRel, '', undefined, new ZipBudget(gaveUp.signal)), { status: 499 });
+});
