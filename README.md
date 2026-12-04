@@ -35,7 +35,20 @@ Everything about *this* server (its ssh name, folders, drives, the preview cache
 3. Opening Berlina without a session sends you to Authelia (OIDC with PKCE).
    - **Admins must use a second factor** (one-time code or passkey). This is set by the `admins_2fa` policy.
    - Everyone else can log in with a password.
-4. Berlina keeps its own session for 12 hours at most, ending after 2 hours idle. **Log out** ends both Berlina's session and the SSO session.
+4. **Sessions last until you log out** (since 2026-12-04; it used to be 12 hours, or 2 hours idle).
+   - Berlina's session ends only after 90 days without use. The cookie is sent again with a 400-day life each time the web app loads, and the server decides when the session ends.
+   - **Log out** ends both Berlina's session and the SSO session.
+   - Account → **Where you're signed in** lists your devices. Each one can be ended there, and so can every device except this one (`/api/me/sessions`).
+   - **Admins confirm again before risky actions** once their last real sign-in is older than 12 hours (`requireRecentAuth`, the OIDC `auth_time`).
+     - Risky actions are: changes to containers, images, people and app access; deleting for good; folder access; and reading a login code.
+     - The API answers 403 with `reauth: true`. The web app then goes to `/auth/login?reauth=1`, which sends Authelia `prompt=login` and `max_age=0` and checks that `auth_time` is new. It comes back with `?confirmed=1`.
+     - Everyday things (files, share links, your own account) never ask. Neither does anything a family member does.
+   - Authelia: `remember_me: 1y`. Its sign-in page ticks "Remember me" by default (`theme.js`, see "Sign-in look"). Without it, the SSO login ends after 2 idle hours, which matters for the forward-auth apps such as Navidrome's web UI.
+   - Deploy restarts Authelia when `authelia/configuration.yml` changed. Its sessions live in memory, so that signs people out of the forward-auth apps once, not out of Berlina.
+   - **Face ID / fingerprint = a passkey** (`webauthn.enable_passkey_login`).
+     - On phones the sign-in page shows "Sign in with a passkey" first, as the main button (`theme.css`, `@media (pointer: coarse)`).
+     - Account → **Face ID and fingerprint** explains how to add one: login settings, then a code by email, then Face ID.
+     - Until someone signs in with a passkey (Authelia's `amr` has `pop`, `hwk` or `swk`), phones show a note suggesting it. It can be closed and stays closed on that device.
 5. Disabling someone ends their Berlina sessions at once. Authelia picks the change up within a minute (`refresh_interval: 1m`).
 6. Admins can't remove or disable the last active admin.
 7. The activity page records every login (including failed ones) and every change, with the person and IP.
@@ -44,8 +57,8 @@ Everything about *this* server (its ssh name, folders, drives, the preview cache
 
 Authelia has no colour settings (only `theme: auto|light|dark|grey|oled`), so NPM gives its pages Berlina's look:
 
-- `scripts/auth-theme.sh` (run on the server after deploying Berlina; `--undo` restores Authelia's own look) adds a marked block to the advanced config of `auth.mody.es`, `auth.mody.cloud` and `auth.phycticio.com`. That block inserts `<link rel="stylesheet" href="/berlina-theme/theme.css">` before `</head>` (`sub_filter`) and proxies `/berlina-theme/*` to Berlina's `/auth-theme/*`. Authelia doesn't change or restart.
-- The files are in `app/web/public/auth-theme/`: `theme.css`, `logo.svg` and the Latin font files. Authelia's CSP allows styles, fonts and images from its own origin, which is why everything is served through the auth host.
+- `scripts/auth-theme.sh` (run on the server after deploying Berlina; `--undo` restores Authelia's own look) adds a marked block to the advanced config of `auth.mody.es`, `auth.mody.cloud` and `auth.phycticio.com`. That block inserts `<link rel="stylesheet" href="/berlina-theme/theme.css">` and (since 2026-12-04) `<script src="/berlina-theme/theme.js" defer>` before `</head>` (`sub_filter`) and proxies `/berlina-theme/*` to Berlina's `/auth-theme/*`. Authelia doesn't change or restart.
+- The files are in `app/web/public/auth-theme/`: `theme.css`, `theme.js`, `logo.svg` and the Latin font files. Authelia's CSP allows styles, scripts (`script-src 'self'`), fonts and images from its own origin, which is why everything is served through the auth host. `theme.js` only ticks "Remember me" once per form, after React has set the form up (a click straight away is undone). Both links carry `?v=<hash of the files>`, because Cloudflare keeps them for 4 hours: after changing either file, deploy and run `auth-theme.sh` again.
 - The CSS targets Material UI's stable `Mui*` class names, never the generated `mui-xxxx` ones. After upgrading Authelia, open a sign-in page and check it still looks right.
 - `npm-setup.sh` clears the auth hosts' advanced config, so it runs `auth-theme.sh` again at the end.
 
@@ -111,6 +124,32 @@ What you can do:
 - **Browse** in a list or grid, sort, and filter a folder. Photos get thumbnails in the grid and open in a full-screen viewer (see Photos below).
 - **Download** a file (resumable: HTTP ranges) or a **folder as a zip**, streamed as it is made (files are stored, not compressed).
   - **Several chosen items** (2 or more ticked, files and folders mixed) download as **one zip** named after the folder they are in, or after the drive at its top (added 2026-12-02). The list can be too long for a URL, so the page posts it to `POST /api/files/zip` and gets a ticket. The browser then downloads `GET /api/files/zip/<ticket>`. A ticket lasts 10 minutes, only works for the person who asked for it, is checked against their access when it is made and again when it is used, and is kept in memory, so a restart ends it. At most 10,000 chosen items. The audit log shows `file.download-zip` with the target `<n> items`.
+  - Since 2026-12-03 a single folder goes through the same ticket, so the page can show an error instead of a broken download. The ticket request walks the selection first and refuses a zip over **20,000 files or 100 GB** (413; `BERLINA_ZIP_MAX_FILES` / `BERLINA_ZIP_MAX_BYTES`). A zip over 2 GB is confirmed in the page first. Plain folder links (`/api/files/download`, share links) get the same limit.
+  - A zip stops when the person gives up (cancel, closed tab): the walk ends at once and the file being read is closed. Each file is opened only when its turn comes, with the size the walk saw (no stat of every file up front). Cause: on 2026-12-03 a cancelled zip of a whole 116,608-file / 3.9 TB folder kept walking the drive for 30 s, then queued 116,608 `stat` calls and left a file open for good, so the next downloads from that drive crawled and broke off.
+- **Desktop** (since 2026-12-04):
+  - The drives are tabs.
+  - The folder path is clickable (`Movies › Shoot`).
+  - The toolbar is one row: **Upload ▾** (files or a folder), **New ▾** (folder or text file), the filter, refresh, and list/grid.
+  - While something is chosen, a bar with the count, the size and the actions **takes the toolbar's place**, so the list doesn't move.
+  - Hovering a row shows its own Download, Share link and ⋯ (Rename, Copy or move, Delete). Checks show on hover.
+  - Keys:
+    - ↑/↓ (and ←/→ in the grid) move.
+    - Shift extends the choice.
+    - Space chooses.
+    - Enter opens.
+    - ⌘/Ctrl+A chooses everything.
+    - Esc clears.
+    - Delete moves to the trash.
+  - Clicks:
+    - ⌘/Ctrl-click and Shift-click choose as in Finder.
+    - A click on a row's empty part chooses that row.
+    - A double click opens it.
+- **Drag to choose**, on every device (`useDragSelect` in `Files.tsx`):
+  - Drag from a check across others: each one takes the state the first one got. Going back puts items as they were.
+  - With a mouse, drag from empty space (or a row's size or date) for a box. It chooses what it touches; ⌘/Ctrl/Shift adds to what's already chosen.
+  - On phones, while choosing, slide a finger down the circles. The circles have `touch-action: none`; the rest of a row still scrolls.
+  - The page scrolls by itself near the top or bottom edge.
+- **Touch screens** (pointer coarse or ≤ 640 px): choosing items is a mode, as in the Photos and Files apps. Press and hold an item, or tap **Select**, then tap items to choose them; big round checks show; the actions sit in a sheet at the bottom (Select all, Done). The filter box is 16 px so iOS doesn't zoom, the drive tabs scroll sideways, and **Upload folder** is hidden (iOS can't pick folders).
 - **Upload** files or whole folders, or drop them on the page. Uploads use tus in 50 MB chunks (Cloudflare refuses bodies over 100 MB) and survive dropped connections. An upload stopped by closing the tab resumes when the same file is added to the same folder again.
   - Berlina **refuses an upload or copy that would leave less than 20 GB free**, counting uploads still in progress.
   - Progress shows in a **drawer at the bottom right of every page** (added 2026-12-01):
@@ -257,13 +296,32 @@ A **share link** is a virtual folder: it holds references to files and folders (
 - Navidrome 0.64.2 has no OIDC, so **NPM asks Authelia first** (forward-auth, `/api/authz/auth-request`) and passes the user to Navidrome in the `Remote-User` header (`ND_EXTAUTH_*`). Navidrome creates an account on the first login of a name it doesn't know.
 - **Who gets in (web):** Authelia's access-control rules for `music.mody.cloud`: `admins` with a second factor, `family` and `navidrome` (music-only group) with a password.
 - **Why a forged header can't work:** Navidrome trusts `Remote-User` only from `10.253.53.2/32`, NPM's address on the Docker network `navidrome_auth` (internal, `10.253.53.0/29`, only `proxy_app` = .2 and Navidrome = .3). Port 4533 (open to the LAN through Colima) and `host.docker.internal` arrive from other addresses, so the header is ignored there. On `music.mody.cloud` NPM always overwrites the header: Authelia's user for the web UI, empty for `/rest/` and `/share/`.
-- **Phone apps (Subsonic, `/rest/`) can't use the Berlina login**: they keep each person's Navidrome username and password, now at `https://music.mody.cloud`. **Public share links** (`/share/`) need no login.
+- **Phone apps (Subsonic, `/rest/`) can't use the Berlina login**: they use each person's Navidrome username and password, at `https://music.mody.cloud`. **Public share links** (`/share/`) need no login.
+- **Music app passwords (since 2026-12-04):** Account → **Music apps** (groups `admins`, `family`, `navidrome`).
+  - It makes a new random password, easy to type: five groups of four, without look-alike characters.
+  - Berlina sets it in Navidrome and shows it once. Berlina never stores it, and the activity log records only `music.password-new`.
+  - Admins can make one for someone on the People page; that is a risky action, so it may ask them to confirm first.
+  - Disabling someone replaces theirs with one nobody knows (`music.password-lock`).
+  - Berlina reaches Navidrome's own API at `host.docker.internal:4533` as the Navidrome admin account **`berlina`**. Its password is in `<control_dir>/secrets/navidrome/berlina-admin.password`, a folder mounted read-only at `/run/secrets/navidrome`.
+  - `scripts/navidrome-app-passwords.sh` sets that up once. Navidrome's CLI only reads a password from a terminal, so the script gives it one with `script`. `--new-password` replaces it; `--undo` removes the account and the file.
+  - Navidrome accounts are matched by the Berlina username. An account Navidrome doesn't have yet is created.
 - **music.phycticio.com** only answers with a 301 to the same path on `music.mody.cloud` (old share links keep working; apps should be moved to the new address). `ND_BASEURL` is `https://music.mody.cloud`.
 - The account `javotroya` was renamed **`javo`** (its Berlina name); playlists, favourites and password stay.
 - Logging out of Navidrome goes to `https://auth.mody.cloud/logout` (ends the Berlina login on `mody.cloud`).
 - NPM's `compose.yml` (`<apps.npm>`, backup `compose.yml.before-berlina-navidrome`) lists `navidrome_auth` with the fixed address, so NPM keeps it after a recreate. The network is `external`: it must exist (`docker network ls`).
 - `scripts/sso-navidrome.sh` does all of it (backups `.before-sso` of Navidrome's `compose.yml`, `.env` and `navidrome.db`). **Undo:** `bash <project_dir>/scripts/sso-navidrome.sh --undo`.
 - Verified 2026-11-27: the web UI sends to `auth.mody.cloud`; a forged `Remote-User` through `/rest` and on port 4533 is refused; the header from NPM's address works; `/share/` skips the login; `music.phycticio.com` redirects. **Still to try in a private window, as each person.**
+- **Database (since 2026-12-04):** `navidrome.db` broke twice, on 2026-11-30 and 2026-12-03, with "database disk image is malformed" and a restart loop. Both times it was the page holding the `library` row, which Navidrome rewrites at every start and scan. SQLite in WAL mode was running on `./data`, a macOS folder that reaches the VM through virtiofs.
+  - `scripts/fix-navidrome-db.sh` repaired it with `.recover`. It restores the `library` row from the newest sound copy if the repair loses it.
+  - The database now lives in the Docker volume **`navidrome_db`** (`/db`).
+  - Navidrome takes a copy every night at 04:00 into `<apps.navidrome>/backup` and keeps 7.
+  - The path and the backups are set in `<apps.navidrome>/navidrome.toml` (`ND_CONFIGFILE`). **Navidrome 0.64 ignores `ND_DBPATH` in the environment**: it silently made a new, empty database in `/data` instead.
+  - Artwork, cache and plugins stay in `./data`.
+  - The broken files are in `corrupt-20261130/` and `corrupt-20261204/`.
+  - The crontab line that force-recreated Navidrome every 30 minutes is gone (backup `crontab.before-dbvolume`).
+  - Restore a copy: stop Navidrome, then `docker run --rm --user 0 -v navidrome_db:/db -v <apps.navidrome>/backup:/b:ro --entrypoint cp deluan/navidrome:latest /b/<file> /db/navidrome.db`. Remove `/db/navidrome.db-wal` and `-shm` first, then start it.
+  - Undo the move: `fix-navidrome-db.sh --undo`.
+- The account `javotroya` is `javo` since 2026-11-27. Phone apps still set to the old name get "Wrong username or password".
 - Verified 2026-11-26: the button sends `client_id=charlie`, PKCE S256 and the right callback; Authelia accepts it and rejects foreign callbacks. Tried in the browser by an admin and a family member on 2026-11-27.
 
 ### Uptime Kuma (monitor.mody.cloud), switched on 2026-11-27
@@ -341,7 +399,8 @@ do are in [PLAN-money.md](PLAN-money.md).
 - Sign-up is off in Ghostfolio, and Firefly makes no account but the household one.
 - **Importing bank files:** `docker compose --profile import up -d importer` in `<project_dir>/money`, then `ssh -L 8432:127.0.0.1:8432 home.local` and open `http://localhost:8432`. Stop it again afterwards (`docker compose stop importer`).
 - **Memory:** about 600 MB in all. Ghostfolio needs its 1 GB limit (Node's heap is set to 640 MB).
-- **From Akaunting (2026-12-03):** the household ledger (2 years: 9 accounts, 3,105 entries, 80 transfers) was copied into Firefly with `scripts/money-migrate-akaunting.py` (`plan`, `run`, `verify`). Akaunting is only read and stays as it is until the household has moved over.
+- **From Akaunting (2026-12-03):** the household ledger (2 years: 9 accounts, 3,105 entries, 80 transfers) was copied into Firefly with `scripts/money-migrate-akaunting.py` (`plan`, `run`, `verify`). Akaunting is only read and stays as it is until the household has moved over. A second `run` on 2026-12-03 brought 61 newer entries.
+  - **Charlie's agent** works on Firefly since 2026-12-03 ("Money", `charlie_money_mcp`, Firefly token `charlie-money-agent`; see Charlie's `agents/money.md`). Firefly has two personal access tokens now: `migracion-akaunting` (revoke it when Akaunting is retired) and `charlie-money-agent`.
   - 133 Akaunting categories became 27. Projects became tags (one per project). Every copied entry has the tag `akaunting`, and its notes keep the original category. The mapping is private: `<control_dir>/money/akaunting-map.json`.
   - `verify` checked every account's balance on every day with entries: all equal.
   - `run` can be repeated: it brings over only entries added to Akaunting since, such as the ones Charlie's Akaunting agent still records. Changes to or deletions of entries already copied are not synced.

@@ -1,4 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { config } from './config.ts';
 import { SESSION_COOKIE, loadSession, type SessionUser } from './sessions.ts';
 
 declare module 'fastify' {
@@ -35,6 +36,25 @@ export async function requireSession(req: FastifyRequest, reply: FastifyReply): 
 
 export async function requireAdmin(req: FastifyRequest, reply: FastifyReply): Promise<void> {
   if (!req.user?.isAdmin) await reply.code(403).send({ error: 'Only admins can do this.' });
+}
+
+/**
+ * Risky admin actions (changes to containers, images, people, folder access, deleting for good, and
+ * reading a login code) need a real sign-in within the last 12 hours. Sessions themselves last much
+ * longer, so after that the web app sends the admin to confirm with Face ID, a passkey or a code
+ * (/auth/login?reauth=1) and back. Answers 403 with `reauth: true`.
+ */
+export async function requireRecentAuth(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+  const user = req.user;
+  if (!user?.isAdmin) return;
+  if (Date.now() - user.authAt <= config.session.stepUpMs) return;
+  await reply.code(403).send({ error: 'Confirm it’s you first. You’ll come back to this page.', reauth: true });
+}
+
+/** requireRecentAuth for every change in a scope (GET and HEAD stay free). */
+export async function requireRecentAuthForChanges(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+  if (req.method === 'GET' || req.method === 'HEAD') return;
+  await requireRecentAuth(req, reply);
 }
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };

@@ -1,10 +1,11 @@
 #!/bin/bash
 # Berlina's look on Authelia's sign-in pages (auth.mody.es, auth.mody.cloud, auth.phycticio.com).
 # Authelia has no colour settings, so NPM does it: on each auth host it
-#   - adds <link rel="stylesheet" href="/berlina-theme/theme.css"> before </head> of Authelia's HTML (sub_filter), and
-#   - serves /berlina-theme/* from Berlina's /auth-theme/* (app/web/public/auth-theme: theme.css, logo.svg, fonts).
-# Authelia's CSP allows styles, fonts and images from its own origin, so nothing in Authelia changes and it
-# does not restart. Only the marked block in each host's advanced config is touched; anything else is kept.
+#   - adds <link rel="stylesheet" href="/berlina-theme/theme.css"> and <script src="/berlina-theme/theme.js"> before
+#     </head> of Authelia's HTML (sub_filter), and
+#   - serves /berlina-theme/* from Berlina's /auth-theme/* (app/web/public/auth-theme: theme.css, theme.js, logo.svg, fonts).
+# Authelia's CSP allows styles, scripts, fonts and images from its own origin, so nothing in Authelia changes and
+# it does not restart. theme.js only ticks "Remember me" (added 2026-12-04). Only the marked block in each host's advanced config is touched; anything else is kept.
 #
 # Run on the server (deploy Berlina first, so the files exist):
 #   bash <project_dir>/scripts/auth-theme.sh          switch it on (running it again is harmless)
@@ -24,13 +25,16 @@ trap 'rm -rf "$WORK"' EXIT
 die() { echo "ERROR: $*" >&2; exit 1; }
 UNDO=0; [ "${1:-}" = --undo ] && UNDO=1
 
+# A version from the files' content: Cloudflare and browsers keep these files for hours, and a new ?v= makes
+# them fetch the new ones at once (the nginx location matches the path only).
+V=$(curl -s -m 5 http://127.0.0.1:8400/auth-theme/theme.css http://127.0.0.1:8400/auth-theme/theme.js | shasum | cut -c1-10)
 BLOCK="$BEGIN
-location ~ ^/berlina-theme/(theme\.css|logo\.svg|fonts/[a-z-]+\.woff2)\$ {
+location ~ ^/berlina-theme/(theme\.css|theme\.js|logo\.svg|fonts/[a-z-]+\.woff2)\$ {
     rewrite ^/berlina-theme/(.*)\$ /auth-theme/\$1 break;
     proxy_pass http://host.docker.internal:8400;
     proxy_set_header Host berlina.mody.es;
 }
-sub_filter '</head>' '<link rel=\"stylesheet\" href=\"/berlina-theme/theme.css\"></head>';
+sub_filter '</head>' '<link rel=\"stylesheet\" href=\"/berlina-theme/theme.css?v=$V\"><script src=\"/berlina-theme/theme.js?v=$V\" defer></script></head>';
 sub_filter_once on;
 $END"
 
@@ -45,7 +49,7 @@ api() { # METHOD PATH [curl args...]; prints the body, fails on any non-2xx
 }
 
 if [ $UNDO = 0 ]; then
-  for f in theme.css logo.svg fonts/open-sans-latin-wght-normal.woff2; do
+  for f in theme.css theme.js logo.svg fonts/open-sans-latin-wght-normal.woff2; do
     code=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:8400/auth-theme/$f")
     [ "$code" = 200 ] || die "Berlina does not serve /auth-theme/$f (HTTP $code); deploy Berlina first (scripts/deploy.sh)"
   done
@@ -91,11 +95,13 @@ for domain in "${DOMAINS[@]}"; do
   html=$(curl -sS -m 20 -A 'Mozilla/5.0 berlina-check' "https://$domain/" || true)
   if grep -q 'berlina-theme/theme.css' <<<"$html"; then linked=1; else linked=0; fi
   css=$(curl -sS -m 20 -A 'Mozilla/5.0 berlina-check' -o /dev/null -w '%{http_code} %{content_type}' "https://$domain/berlina-theme/theme.css" || echo "---")
+  if grep -q 'berlina-theme/theme.js' <<<"$html"; then js=1; else js=0; fi
+  jsget=$(curl -sS -m 20 -A 'Mozilla/5.0 berlina-check' -o /dev/null -w '%{http_code} %{content_type}' "https://$domain/berlina-theme/theme.js" || echo "---")
   if [ $UNDO = 1 ]; then
     [ $linked = 0 ] && echo "[check] $domain: Authelia's own look" || { echo "[check] $domain: still linked to the theme"; fail=1; }
   else
-    if [ $linked = 1 ] && [[ "$css" == 200\ text/css* ]]; then echo "[check] $domain: theme linked, theme.css $css"
-    else echo "[check] $domain: linked=$linked theme.css=$css"; fail=1; fi
+    if [ $linked = 1 ] && [[ "$css" == 200\ text/css* ]] && [ $js = 1 ] && [[ "$jsget" == 200\ *javascript* ]]; then echo "[check] $domain: theme linked, theme.css $css, theme.js $jsget"
+    else echo "[check] $domain: linked=$linked theme.css=$css script=$js theme.js=$jsget"; fail=1; fi
   fi
 done
 [ $fail = 0 ] || die "some checks failed; undo with: $0 --undo"

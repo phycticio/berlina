@@ -91,6 +91,9 @@ const appVolumes = [
   `${secrets}/app/oidc-client-berlina.secret:/run/secrets/oidc-client-berlina.secret:ro`,
   `${secrets}/authelia/brevo.username:/run/secrets/brevo.username:ro`,
   `${secrets}/authelia/brevo.password:/run/secrets/brevo.password:ro`,
+  // Music app passwords (server/music.ts): the folder, so it may be filled after Berlina starts
+  // (scripts/navidrome-app-passwords.sh writes berlina-admin.password into it).
+  `${secrets}/navidrome:/run/secrets/navidrome:ro`,
   ...drives.map((d) => `${d.path}:/files/${d.id}${d.writable ? '' : ':ro'}`),
 ];
 if (previewDir) appVolumes.push(`${previewDir}:/previews`);

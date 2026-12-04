@@ -119,6 +119,10 @@ const MIGRATIONS: string[] = [
      error    TEXT
    );
    CREATE INDEX share_emails_sent ON share_emails(sent_by, sent_at);`,
+  // 2026-12-04: long sessions with a step-up for risky admin actions
+  `ALTER TABLE sessions ADD COLUMN auth_at INTEGER;          -- when the person last signed in at the login service
+   ALTER TABLE login_states ADD COLUMN reauth INTEGER NOT NULL DEFAULT 0;  -- 1 = the login service must ask again
+   UPDATE sessions SET expires_at = created_at + 315360000000;               -- open sessions get the new, long life`,
 ];
 
 export function openDb(path = config.dbPath): DatabaseSync {

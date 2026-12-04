@@ -30,8 +30,15 @@ export const config = {
   autheliaNotificationFile: process.env.BERLINA_AUTHELIA_NOTIFICATION_FILE ?? '/authelia-notify/notification.txt',
   webRoot: process.env.BERLINA_WEB_ROOT ?? new URL('../dist/web/', import.meta.url).pathname,
   session: {
-    idleMs: 2 * 60 * 60 * 1000,
-    absoluteMs: 12 * 60 * 60 * 1000,
+    // A session lasts until the person logs out, as long as it is used at least once every 90 days
+    // (decided 2026-12-04). It still ends at once when the person is disabled, changes their password,
+    // or ends it from Account or the People page.
+    idleMs: 90 * 24 * 60 * 60 * 1000,
+    absoluteMs: 10 * 365 * 24 * 60 * 60 * 1000, // no real end; only so expires_at stays a plain number
+    cookieMaxAgeS: 400 * 24 * 60 * 60, // the longest browsers keep a cookie; the server decides the rest
+    // Admins confirm who they are again (Face ID, passkey or code) before risky actions when their last
+    // real sign-in is older than this.
+    stepUpMs: 12 * 60 * 60 * 1000,
   },
   oidc: {
     issuer,

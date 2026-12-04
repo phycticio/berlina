@@ -40,6 +40,12 @@ services:
       BERLINA_SMTP_USER_FILE: /run/secrets/brevo.username
       BERLINA_SMTP_PASSWORD_FILE: /run/secrets/brevo.password
       BERLINA_MAIL_FROM: berlina@mody.es
+      # Music app passwords for Subsonic apps (server/music.ts): Navidrome's API, through the port it publishes on
+      # the host, as the Navidrome admin account "berlina" (scripts/navidrome-app-passwords.sh).
+      BERLINA_NAVIDROME_URL: http://host.docker.internal:4533
+      BERLINA_NAVIDROME_PUBLIC_URL: https://music.mody.cloud
+      BERLINA_NAVIDROME_ADMIN_USER: berlina
+      BERLINA_NAVIDROME_ADMIN_PASSWORD_FILE: /run/secrets/navidrome/berlina-admin.password
       # More libuv threads than the default 4: file work on the drives (virtiofs) is slow, and with only 4 threads one
       # big copy or delete makes every other file read and DNS lookup wait.
       UV_THREADPOOL_SIZE: "16"

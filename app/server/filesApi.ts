@@ -7,7 +7,7 @@ import { PolicyError, loadPolicy, setPolicyFolder } from './filePolicy.ts';
 import { deletionStatus, listFolder, listTrash, queueDeletion, type DeletionJob, makeFolder, moveItems, readText, renameItem, restoreItem, trashItems, writeText } from './fileOps.ts';
 import { FileError, cleanRel, getRoot, nameOf, openItem, policyNames, rootsFor, ruleKey, rulesFor } from './files.ts';
 import { cancelJob, disposition, listJobs, prepareZip, sendFile, sendPreparedZip, startCopy } from './fileTransfer.ts';
-import { clientIp, requireAdmin } from './http.ts';
+import { clientIp, requireAdmin, requireRecentAuthForChanges } from './http.ts';
 import { getPreview, versionOf } from './previews.ts';
 import { registerTus } from './tus.ts';
 import { listUsers } from './users.ts';
@@ -177,6 +177,7 @@ export function registerFilesApi(api: FastifyInstance): void {
   // Admin only
   api.register(async (admin) => {
     admin.addHook('preHandler', requireAdmin);
+    admin.addHook('preHandler', requireRecentAuthForChanges); // deleting for good, folder access
 
     admin.post('/files/trash/:id/delete', async (req, reply) => {
       const { id } = req.params as { id: string };

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { go } from './nav';
-import { api, logout, setCsrf, type Me } from './api';
+import { api, logout, setCsrf, usedPasskey, type Me } from './api';
 import { Account } from './pages/Account';
 import { Activity } from './pages/Activity';
 import { ContainerPage } from './pages/Container';
@@ -43,6 +43,66 @@ const ROUTES: Route[] = [
 ];
 
 export { navigate } from './nav';
+
+const PASSKEY_HINT_KEY = 'berlina.passkey-hint-dismissed';
+
+function readFlag(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Short notes at the top of every page:
+ * - after confirming who you are for a risky action (the login sends you back with ?confirmed=1);
+ * - on phones, until a passkey is used once or the note is closed: Face ID or a fingerprint is faster.
+ */
+function Notices({ me }: { me: Me }) {
+  const [confirmed, setConfirmed] = useState(() => new URLSearchParams(window.location.search).has('confirmed'));
+  const [hint, setHint] = useState(
+    () => !usedPasskey(me.amr) && !readFlag(PASSKEY_HINT_KEY) && window.matchMedia('(pointer: coarse)').matches && window.location.pathname !== '/account',
+  );
+  useEffect(() => {
+    if (!confirmed) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('confirmed');
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+  }, [confirmed]);
+  const closeHint = () => {
+    setHint(false);
+    try {
+      localStorage.setItem(PASSKEY_HINT_KEY, '1');
+    } catch {
+      /* private mode: it shows again next time */
+    }
+  };
+  if (!confirmed && !hint) return null;
+  return (
+    <div className="notices">
+      {confirmed && (
+        <div className="notice ok" role="status">
+          <span>Thanks, that’s confirmed. Do it again now: you won’t be asked for the next 12 hours.</span>
+          <button className="ghost icon" aria-label="Close" onClick={() => setConfirmed(false)}>
+            ✕
+          </button>
+        </div>
+      )}
+      {hint && (
+        <div className="notice" role="note">
+          <span>Sign in with Face ID or your fingerprint next time.</span>
+          <a className="button small" href="/account#passkey" onClick={(e) => go(e, '/account')}>
+            Set it up
+          </a>
+          <button className="ghost icon" aria-label="Not now" onClick={closeHint}>
+            ✕
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function usePath(): string {
   const [path, setPath] = useState(window.location.pathname);
@@ -143,6 +203,7 @@ export function App() {
             ))}
           </nav>
         )}
+        <Notices me={me} />
         {route ? route.render(me) : <p className="muted">This page doesn't exist.</p>}
       </main>
       <TransfersDrawer />

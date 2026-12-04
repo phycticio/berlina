@@ -22,3 +22,24 @@ export function Thumb({ src }: { src: string }) {
   if (failed) return <FileGlyph />;
   return <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />;
 }
+
+// Small line icons for buttons (Files toolbar and row actions). 2026-12-04
+const Icon = ({ d, size = 18 }: { d: string; size?: number }) => (
+  <svg className="icon-glyph" viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d={d} />
+  </svg>
+);
+export const DownloadGlyph = () => <Icon d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14" />;
+export const LinkGlyph = () => <Icon d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1" />;
+export const MoreGlyph = () => (
+  <svg className="icon-glyph" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor">
+    <circle cx="5.5" cy="12" r="1.7" />
+    <circle cx="12" cy="12" r="1.7" />
+    <circle cx="18.5" cy="12" r="1.7" />
+  </svg>
+);
+export const RefreshGlyph = () => <Icon d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4" />;
+export const CloseGlyph = () => <Icon d="M6 6l12 12M18 6 6 18" />;
+export const ChevronGlyph = () => <Icon d="m7 10 5 5 5-5" size={16} />;
+export const ListGlyph = () => <Icon d="M8 6.5h12M8 12h12M8 17.5h12M4 6.5h.01M4 12h.01M4 17.5h.01" />;
+export const GridGlyph = () => <Icon d="M4.5 4.5h6v6h-6zM13.5 4.5h6v6h-6zM4.5 13.5h6v6h-6zM13.5 13.5h6v6h-6z" />;

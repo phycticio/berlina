@@ -5,8 +5,19 @@ export interface Me {
   groups: string[];
   isAdmin: boolean;
   amr: string[];
+  /** When this person last signed in at the login service (ms). Admins confirm again after stepUpMs. */
+  authAt: number;
+  stepUpMs: number;
   csrf: string;
   accountUrl: string;
+}
+
+/** Did this login use a passkey (Face ID, fingerprint, security key)? Authelia's amr says so. */
+export const usedPasskey = (amr: string[]) => amr.some((m) => m === 'hwk' || m === 'swk' || m === 'pop');
+
+/** Sends the person to the login service to prove it's them again, then back to this page. */
+export function confirmIdentity(): void {
+  window.location.href = `/auth/login?reauth=1&next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
 }
 
 export interface HomeApp {
@@ -80,7 +91,12 @@ export async function api<T>(path: string, options: { method?: string; body?: un
     window.location.href = `/auth/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
     throw new ApiError('Not logged in.', 401);
   }
-  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  const data = (await res.json().catch(() => ({}))) as { error?: string; reauth?: boolean };
+  if (res.status === 403 && data.reauth) {
+    // A risky admin action after 12 hours: confirm with Face ID, a passkey or a code, then come back.
+    confirmIdentity();
+    throw new ApiError(data.error ?? 'Confirm it’s you first.', 403);
+  }
   if (!res.ok) throw new ApiError(data.error ?? `Request failed (${res.status}).`, res.status);
   return data as T;
 }

@@ -269,6 +269,30 @@ body,
   color: var(--fg) !important;
   fill: currentColor !important;
 }
+/* On phones, Face ID or the fingerprint (a passkey) comes first and is the main button; the password form
+   follows under "or". The fields are flex items of one MUI grid, so `order` moves them. */
+@media (pointer: coarse) {
+  #root #form-login > .MuiGrid-container > :has(#passkey-sign-in-button) {
+    order: -2;
+  }
+  #root #form-login > .MuiGrid-container > :has(+ :has(#passkey-sign-in-button)) {
+    order: -1; /* the "or" between the two */
+  }
+  #root #passkey-sign-in-button:not(.Mui-disabled) {
+    background: var(--accent) !important;
+    color: var(--accent-fg) !important;
+    border: 0 !important;
+    min-height: 48px;
+  }
+  #root #passkey-sign-in-button:not(.Mui-disabled) svg {
+    color: var(--accent-fg) !important;
+  }
+  #root #sign-in-button:not(.Mui-disabled) {
+    background: var(--surface) !important;
+    color: var(--fg) !important;
+    border: 1px solid var(--line-strong) !important;
+  }
+}
 #root .MuiButton-outlined:not(.Mui-disabled) {
   color: var(--fg) !important;
   border-color: var(--line-strong) !important;

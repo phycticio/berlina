@@ -3050,3 +3050,593 @@ button.small {
     margin-left: 0;
   }
 }
+
+/* Files: choosing items (Files.tsx). On a touch screen choosing is a mode: big round checks, a tap chooses,
+   press and hold starts it, and the actions sit in a sheet at the bottom within reach of a thumb. */
+.selection-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.selection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.selection-hint {
+  margin: 0;
+}
+.pick-hit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.when-inline {
+  display: none;
+}
+
+@media (pointer: coarse), (max-width: 640px) {
+  input.pick {
+    appearance: none;
+    -webkit-appearance: none;
+    flex: none;
+    display: grid;
+    place-content: center;
+    width: 26px;
+    height: 26px;
+    margin: 0;
+    border-radius: 50%;
+    border: 2px solid var(--line-strong);
+    background: var(--surface);
+    transition:
+      background-color 0.15s var(--ease),
+      border-color 0.15s var(--ease);
+  }
+  input.pick::after {
+    content: '';
+    width: 7px;
+    height: 13px;
+    margin-top: -3px;
+    border: solid var(--accent-fg);
+    border-width: 0 3px 3px 0;
+    transform: rotate(45deg) scale(0);
+    transition: transform 0.15s var(--ease);
+  }
+  input.pick:checked {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  input.pick:checked::after {
+    transform: rotate(45deg) scale(1);
+  }
+  .pick-hit {
+    min-width: 48px;
+    min-height: 48px;
+  }
+
+  /* List: the checks show only while choosing; the whole row is the target. */
+  .files-table .check {
+    display: none;
+  }
+  .files-table.choosing .check {
+    display: table-cell;
+    width: 48px;
+    padding: 0 0 0 4px;
+  }
+  .files-table.choosing thead .check input {
+    visibility: hidden; /* "Select all" is in the sheet */
+  }
+  .files-table tbody tr,
+  .file-tile {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation; /* no double-tap zoom when choosing several items quickly */
+  }
+  .files-table td {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .files-table .name-td {
+    width: 100%;
+    max-width: 0;
+  }
+  .name-cell {
+    width: 100%;
+    min-height: 44px;
+  }
+  .name-cell .ellipsis {
+    max-width: none;
+  }
+  .when-inline {
+    display: block;
+    font-size: 12px;
+  }
+
+  /* Grid: a big check in the corner while choosing. */
+  .file-grid .pick-hit {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 1;
+  }
+  .file-tile .pick-hit input[type='checkbox'] {
+    position: static;
+  }
+  .file-grid:not(.choosing) .pick-hit {
+    display: none;
+  }
+  .file-tile:hover {
+    transform: none;
+  }
+
+  /* The sheet with the actions */
+  .selection-bar.sheet {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 45;
+    display: grid;
+    gap: 10px;
+    margin: 0;
+    padding: 12px 16px calc(14px + env(safe-area-inset-bottom));
+    background: var(--surface);
+    border-top: 1px solid var(--line-strong);
+    border-radius: var(--radius) var(--radius) 0 0;
+    box-shadow: 0 -8px 28px rgb(0 0 0 / 0.14);
+  }
+  .selection-bar.sheet .selection-head {
+    justify-content: space-between;
+    font-size: 16px;
+  }
+  .selection-bar.sheet .selection-head button.link {
+    min-height: 40px;
+    padding: 0 4px;
+  }
+  .selection-bar.sheet .selection-head .done {
+    font-weight: 700;
+  }
+  .selection-bar.sheet .selection-actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  }
+  .selection-bar.sheet .selection-actions > * {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 46px;
+    padding: 8px 10px;
+    text-align: center;
+  }
+  .files.has-sheet {
+    padding-bottom: 190px;
+  }
+  body:has(.files.has-sheet) .tdrawer-card {
+    display: none;
+  }
+
+  /* Toolbar, drives and folder path: thumb-sized */
+  .toolbar {
+    gap: 8px;
+  }
+  .toolbar .search {
+    order: -1;
+    flex-basis: 100%;
+    min-width: 0;
+    max-width: none;
+    font-size: 16px; /* below 16px iOS zooms the page on focus */
+  }
+  .toolbar button,
+  .toolbar .button,
+  .segmented button {
+    min-height: 44px;
+  }
+  .drive-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin-inline: -16px;
+    padding-inline: 16px;
+  }
+  .drive-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .drive-tab {
+    flex: none;
+    min-height: 48px;
+  }
+  .crumbs button.link {
+    min-height: 36px;
+    padding: 4px 2px;
+  }
+}
+
+/* Notes at the top of a page (App.tsx Notices): confirmed identity, passkey hint. 2026-12-04 */
+.notices {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px 10px 16px;
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  color: var(--on-orange);
+  font-size: 14px;
+}
+.notice.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.notice > span {
+  flex: 1;
+  min-width: 0;
+}
+.notice button.ghost.icon {
+  color: inherit;
+}
+
+/* Account: where you're signed in, and the passkey steps */
+.session-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+.session-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.session-list li:first-child {
+  border-top: 0;
+}
+.session-list .badge {
+  margin-left: 8px;
+}
+.steps {
+  margin: 8px 0 12px;
+  padding-left: 22px;
+  display: grid;
+  gap: 6px;
+}
+@media (pointer: coarse), (max-width: 640px) {
+  .notice {
+    flex-wrap: wrap;
+  }
+  .session-list button,
+  .notice .button {
+    min-height: 44px;
+  }
+}
+
+/* Account → Music apps: the new password, shown once */
+.music-password .secret {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  user-select: all;
+  margin-right: 8px;
+  word-break: break-all;
+}
+
+/* ── Files, 2026-12-04: menus, icon buttons, the folder path, drag-select ──────────────────────────────── */
+.menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 50;
+  display: grid;
+  min-width: 190px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-lg);
+}
+.menu.end {
+  left: auto;
+  right: 0;
+}
+.menu [role='menuitem'] {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  color: var(--fg);
+  font-weight: 500;
+  padding: 9px 12px;
+  border-radius: var(--r-sm);
+}
+.menu [role='menuitem']:hover:not(:disabled),
+.menu [role='menuitem']:focus-visible {
+  background: var(--surface-2);
+  outline: none;
+}
+.menu [role='menuitem'].danger-text {
+  color: var(--bad);
+}
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 8px;
+}
+.icon-glyph {
+  display: block;
+}
+.segmented button {
+  display: inline-grid;
+  place-items: center;
+}
+.crumbs {
+  font-size: 15px;
+  gap: 2px;
+}
+.crumb {
+  display: inline-flex;
+  align-items: center;
+}
+.crumb-sep {
+  color: var(--muted);
+  padding: 0 4px;
+  font-size: 17px;
+  line-height: 1;
+}
+.crumbs button.link {
+  padding: 3px 6px;
+  border-radius: var(--r-sm);
+}
+.crumbs button.link:hover {
+  background: var(--surface-2);
+  text-decoration: none;
+}
+.crumbs button.link[aria-current='page'] {
+  font-weight: 700;
+}
+.files-body {
+  min-height: 40vh; /* room below a short list to start a selection box */
+}
+.select-band {
+  position: fixed;
+  z-index: 40;
+  pointer-events: none;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.selection-count {
+  white-space: nowrap;
+}
+
+/* Desktop (a mouse, wider than a phone) */
+@media (pointer: fine) and (min-width: 641px) {
+  /* Drives are tabs: one row, the open one underlined */
+  .drive-tabs {
+    flex-wrap: nowrap;
+    gap: 4px;
+    margin: 4px 0 12px;
+    border-bottom: 1px solid var(--line);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .drive-tab,
+  .drive-tab:hover,
+  .drive-tab.on {
+    flex: none;
+    background: none;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: var(--r-sm) var(--r-sm) 0 0;
+    box-shadow: none;
+    margin-bottom: -1px;
+    padding: 8px 14px 9px;
+    color: var(--muted);
+  }
+  .drive-tab:hover {
+    background: var(--surface-2);
+    color: var(--fg);
+  }
+  .drive-tab.on {
+    border-bottom-color: var(--accent);
+    color: var(--fg);
+  }
+  .drive-tab strong {
+    font-weight: 600;
+  }
+  .drive-tab.on strong {
+    font-weight: 700;
+  }
+
+  /* One toolbar row; the selection bar takes its place with the same height */
+  .toolbar,
+  .selection-bar.inline {
+    flex-wrap: nowrap;
+    min-height: 52px;
+    margin: 0 0 14px;
+  }
+  .toolbar {
+    gap: 8px;
+  }
+  .toolbar .search {
+    flex: 1;
+    max-width: none;
+    min-width: 140px;
+  }
+  .selection-bar.inline {
+    gap: 10px;
+    padding: 6px 10px 6px 6px;
+    box-shadow: none;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .selection-bar.inline .selection-actions {
+    flex-wrap: nowrap;
+    margin-left: auto;
+  }
+  .selection-bar.inline .selection-actions > * {
+    white-space: nowrap;
+  }
+
+  /* The list: calm rows, hover, the keyboard's row, and actions at the end */
+  .files-table {
+    table-layout: auto;
+  }
+  .files-table td {
+    height: 46px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+    vertical-align: middle;
+  }
+  .files-table tbody tr {
+    transition: background-color 0.12s var(--ease);
+  }
+  .files-table tbody tr:hover td {
+    background: color-mix(in srgb, var(--surface-2) 60%, transparent);
+  }
+  .files-table tbody tr.picked td,
+  .files-table tbody tr.picked:hover td {
+    background: var(--accent-soft);
+  }
+  .files-table tbody tr.cursor td:first-child {
+    box-shadow: inset 3px 0 0 var(--focus);
+  }
+  .files-table th.num,
+  .files-table td.num {
+    width: 110px;
+  }
+  .files-table th.when,
+  .files-table td.when {
+    width: 130px;
+  }
+  .files-table .row-actions {
+    width: 128px;
+    padding: 0 8px 0 0;
+    text-align: right;
+  }
+  .row-actions-inner {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    opacity: 0;
+    transition: opacity 0.12s var(--ease);
+  }
+  .files-table tr:hover .row-actions-inner,
+  .files-table tr:focus-within .row-actions-inner,
+  .files-table tr.cursor .row-actions-inner,
+  .row-actions-inner:has([aria-expanded='true']) {
+    opacity: 1;
+  }
+  .row-actions-inner .icon-btn {
+    border-color: transparent;
+    background: transparent;
+    color: var(--muted);
+  }
+  .row-actions-inner .icon-btn:hover:not(:disabled) {
+    background: var(--surface);
+    color: var(--fg);
+    border-color: var(--line);
+  }
+  .name-cell {
+    min-height: 36px;
+  }
+
+  /* Checks: small and square, shown on hover, on the keyboard's row, or once anything is chosen */
+  input.pick {
+    appearance: none;
+    -webkit-appearance: none;
+    display: grid;
+    place-content: center;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    border: 1.5px solid var(--field-border);
+    border-radius: 5px;
+    background: var(--surface);
+    cursor: pointer;
+    transition:
+      opacity 0.12s var(--ease),
+      background-color 0.12s var(--ease),
+      border-color 0.12s var(--ease);
+  }
+  input.pick::after {
+    content: '';
+    width: 5px;
+    height: 9px;
+    margin-top: -2px;
+    border: solid var(--accent-fg);
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg) scale(0);
+    transition: transform 0.12s var(--ease);
+  }
+  input.pick:checked {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  input.pick:checked::after {
+    transform: rotate(45deg) scale(1);
+  }
+  .pick-hit {
+    padding: 8px;
+    margin: -8px;
+    border-radius: var(--r-sm);
+  }
+  .files-table:not(.has-chosen) tbody tr:not(:hover):not(.cursor) input.pick:not(:focus-visible),
+  .file-grid:not(.has-chosen) .file-tile:not(:hover):not(.cursor) input.pick:not(:focus-visible) {
+    opacity: 0;
+  }
+  .file-grid .pick-hit {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    z-index: 1;
+    margin: 0;
+    padding: 6px;
+  }
+  .file-tile .pick-hit input[type='checkbox'] {
+    position: static;
+  }
+  .file-tile.cursor {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .files-body {
+    padding-bottom: 96px; /* always some empty space under the list to start a selection box */
+  }
+}
+
+/* Touch: slide a finger down the circles to choose several; no actions column */
+@media (pointer: coarse), (max-width: 640px) {
+  .files-table .row-actions {
+    display: none;
+  }
+  .choosing .pick-hit {
+    touch-action: none;
+  }
+  .toolbar .icon-btn {
+    min-width: 44px;
+    height: 44px;
+  }
+  .files-body {
+    min-height: 0;
+  }
+}

@@ -85,7 +85,7 @@ access_control:
 session:
   inactivity: 2h
   expiration: 12h
-  remember_me: 1M
+  remember_me: 1y              # "Remember me" starts ticked (Berlina's theme.js); 2026-12-04
   cookies:
     - domain: mody.es
       authelia_url: https://auth.mody.es

@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, type LoginServiceMessage, type Me, type User } from '../api';
+import { Dialog } from '../components';
+import { MusicPasswordShown, type MusicPassword } from './Account';
+
+const MUSIC_GROUPS = ['admins', 'family', 'navidrome'];
 
 type Editing = { mode: 'new' } | { mode: 'edit'; user: User } | { mode: 'password'; user: User } | null;
 
@@ -8,6 +12,7 @@ export function Users({ me }: { me: Me }) {
   const [groups, setGroups] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState<Editing>(null);
+  const [music, setMusic] = useState<{ name: string; result: MusicPassword } | null>(null);
 
   const load = useCallback(() => {
     api<{ users: User[]; groups: string[] }>('/api/users')
@@ -18,6 +23,16 @@ export function Users({ me }: { me: Me }) {
       .catch((e: Error) => setError(e.message));
   }, []);
   useEffect(load, [load]);
+
+  async function newMusicPassword(u: User) {
+    if (!confirm(`Make a new music app password for ${u.displayName}? Their old one stops working in Cassette, Supersonic and other music apps.`)) return;
+    try {
+      const result = await api<MusicPassword>(`/api/users/${encodeURIComponent(u.username)}/music-password`, { method: 'POST' });
+      setMusic({ name: u.displayName, result });
+    } catch (e) {
+      alert(`Music password failed: ${(e as Error).message}`);
+    }
+  }
 
   async function toggleDisabled(u: User) {
     const verb = u.disabled ? 'Enable' : 'Disable';
@@ -66,6 +81,11 @@ export function Users({ me }: { me: Me }) {
                     <button className="ghost" onClick={() => setEditing({ mode: 'password', user: u })}>
                       Set password
                     </button>
+                    {!u.disabled && u.groups.some((g) => MUSIC_GROUPS.includes(g)) && (
+                      <button className="ghost" onClick={() => void newMusicPassword(u)}>
+                        Music password
+                      </button>
+                    )}
                     {u.username !== me.username && (
                       <button className="ghost" onClick={() => toggleDisabled(u)}>
                         {u.disabled ? 'Enable' : 'Disable'}
@@ -79,6 +99,11 @@ export function Users({ me }: { me: Me }) {
         </div>
       )}
       <LoginCodePanel />
+      {music && (
+        <Dialog title={`Music app password for ${music.name}`} onClose={() => setMusic(null)}>
+          <MusicPasswordShown result={music.result} forSomeoneElse />
+        </Dialog>
+      )}
       {editing && (
         <UserDialog
           editing={editing}

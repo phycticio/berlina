@@ -9,6 +9,11 @@ node scripts/config.mjs
 . scripts/lib/config.sh
 config_need BERLINA_SSH BERLINA_DIR
 
+# Authelia reads its configuration only at start, and the file is mounted, so a changed file needs a restart.
+# Its login sessions are kept in memory: a restart signs people out of the apps behind Berlina's login
+# (not out of Berlina itself, which keeps its own sessions).
+conf_before=$(ssh "$BERLINA_SSH" "shasum '$BERLINA_DIR/authelia/configuration.yml' 2>/dev/null | cut -c1-40" || true)
+
 rsync -a --delete \
   --exclude .git --exclude node_modules --exclude dist --exclude .env --exclude '*.before-*' \
   ./ "$BERLINA_SSH:$BERLINA_DIR/"
@@ -23,4 +28,8 @@ ssh "$BERLINA_SSH" "export PATH=/Applications/Docker.app/Contents/Resources/bin:
   docker compose create --no-recreate >/dev/null 2>&1 || true
   for v in authelia_data authelia_notify; do docker run --rm -v berlina_\$v:/d alpine chown 1000:1000 /d; done
   docker compose up -d
+  if [ \"\$(shasum authelia/configuration.yml | cut -c1-40)\" != '$conf_before' ]; then
+    echo '[authelia] configuration changed: restarting it'
+    docker compose restart authelia
+  fi
   docker compose ps"
