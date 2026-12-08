@@ -33,6 +33,10 @@ Everything about *this* server is in `berlina.yaml`, which is not in git: its ss
 
 On Ubuntu 24.04, once releases are published: `curl -fsSL https://berlina.mody.cloud/install.sh | sudo sh` (questions) or `… | sudo sh -s -- --answers answers.env` (see `answers.example.env`). Then `sudo berlina code` shows the verification code for setting up the second factor when no mail is set up, and `sudo berlina install` again repairs or applies changed settings. A release is made with `scripts/release.sh`. Details: PLAN-product.md → Phase 3 as built.
 
+## Backups, updates and help (phase 4, 2026-12-08)
+
+`sudo berlina backup` (also daily by a timer), `restore`, `restore-drive ID PATH`, `update` (with a copy first and a rollback), `doctor`, `support-bundle`, `uninstall [--purge]`, `status`. Keep `/var/lib/berlina/RECOVERY-KIT.txt` away from the server: it has the backups' password and the commands to rebuild Berlina on a new server. Details: PLAN-product.md → Phase 4 as built.
+
 ## Running on Linux with Caddy (phase 2, 2026-12-08)
 
 `server.platform: linux` and `proxy.type: caddy` in `berlina.yaml` (see `berlina.example.yaml` and PLAN-product.md → Phase 2 as built). On the server, as root: `bash scripts/gen-secrets.sh`, `bash scripts/install-host-jobs.sh`, `bash scripts/drive-marker.sh`, `docker compose up -d app`, `bash scripts/create-admin.sh` (Authelia won't start before there is a user), then `docker compose up -d`. The one-script installer (phase 3) will do these steps.

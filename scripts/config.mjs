@@ -265,6 +265,28 @@ const drives = cfg.drives.map((d, i) => {
 });
 if (drives.some((d) => d.usesPolicy) && !apps.charlie_control) fail('a drive has charlie_policy but apps.charlie_control is not set');
 
+// ── backup (optional): encrypted copies with restic (bin/berlina backup; a systemd timer runs it daily)
+//   repository: a folder (best on another disk) or s3:https://host/bucket/path (keys in <secrets>/backup/s3.env)
+//   time: HH:MM, keep: how many daily, weekly and monthly copies stay, drives: drive ids whose files are copied too
+let backup = null;
+if (cfg.backup != null) {
+  const b = object(cfg.backup, 'backup');
+  const repo = b.repository;
+  if (typeof repo !== 'string' || !(ABS.test(repo) || /^s3:https:\/\/[A-Za-z0-9.-]+(:\d+)?\/[A-Za-z0-9._\/-]+$/.test(repo))) {
+    fail('backup.repository must be an absolute folder or s3:https://host/bucket/path');
+  }
+  const time = b.time ?? '03:30';
+  if (typeof time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) fail('backup.time must be HH:MM');
+  const keep = b.keep == null ? {} : object(b.keep, 'backup.keep');
+  const n = (k, d) => {
+    const v = keep[k] ?? d;
+    if (!Number.isSafeInteger(v) || v < 0 || v > 1000) fail(`backup.keep.${k} must be a whole number`);
+    return v;
+  };
+  backup = { repo, time, daily: n('daily', 7), weekly: n('weekly', 4), monthly: n('monthly', 12), drives: list(b.drives ?? [], 'backup.drives') };
+}
+for (const id of backup?.drives ?? []) if (!drives.some((d) => d.id === id)) fail(`backup.drives: "${id}" is not a drive id`);
+
 const previews = cfg.previews == null ? null : object(cfg.previews, 'previews');
 const previewDir = previews ? path(previews.dir, 'previews.dir') : null;
 const previewBytes = previews?.max_bytes ?? 53687091200;
@@ -517,6 +539,10 @@ const env = {
   BERLINA_OIDC_CLIENTS: oidcClients.filter((c) => c.public !== true).map((c) => c.client_id).join(' '),
   BERLINA_PROXY: proxyType,
   BERLINA_PROXY_TLS: caddy?.tls ?? '',
+  BACKUP_REPO: backup?.repo ?? '',
+  BACKUP_TIME: backup?.time ?? '',
+  BACKUP_KEEP: backup ? `${backup.daily} ${backup.weekly} ${backup.monthly}` : '',
+  BACKUP_DRIVES: (backup?.drives ?? []).map((id) => `${id}=${drives.find((d) => d.id === id).path}`).join(':'),
   ...Object.fromEntries(APP_KEYS.map((k) => [`APP_${k.toUpperCase()}`, apps[k] ?? ''])),
 };
 

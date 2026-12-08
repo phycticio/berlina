@@ -1,0 +1,56 @@
+# Berlina's whole lifecycle on clean Ubuntu 24.04 runners (amd64 and arm64): install 0.2.0, data, update to
+# 0.2.1, a broken 0.2.2 that must roll back by itself, doctor, backup, support bundle, uninstall --purge, a new
+# install from the backup, a drive's files back (tests/install/lifecycle.sh). Releases are made here with a
+# throwaway key; 0.2.2's "app image" is plain Alpine, so it can't start.
+name: lifecycle-test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lifecycle:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the app image (type checks and tests run inside); three release images
+        run: |
+          docker build -t berlina-app:0.2.0 app
+          docker tag berlina-app:0.2.0 berlina-app:0.2.1
+          docker pull -q alpine:3.22
+          docker tag alpine:3.22 berlina-app:0.2.2
+
+      - name: Three signed releases with a throwaway key
+        run: |
+          openssl genpkey -algorithm ed25519 -out /tmp/ci-release.pem
+          for v in 0.2.0 0.2.1 0.2.2; do bash scripts/release.sh $v berlina-app:$v /tmp/ci-release.pem /tmp/rel/v$v; done
+          docker save berlina-app:0.2.0 berlina-app:0.2.1 berlina-app:0.2.2 -o /tmp/rel/images.tar
+          docker image rm berlina-app:0.2.0 berlina-app:0.2.1 berlina-app:0.2.2
+
+      - name: A drive, a backup folder and the test names
+        run: |
+          sudo truncate -s 1G /var/lib/media.img
+          sudo mkfs.ext4 -q /var/lib/media.img
+          sudo mkdir -p /mnt/media /mnt/backup
+          sudo mount -o loop /var/lib/media.img /mnt/media
+          echo '127.0.0.1 berlina.example.test auth.example.test' | sudo tee -a /etc/hosts
+
+      - name: Lifecycle
+        run: sudo REL=/tmp/rel IMAGES=/tmp/rel/images.tar bash tests/install/lifecycle.sh
+
+      - name: Logs on failure
+        if: failure()
+        run: |
+          for f in /tmp/t*.log; do echo "=== $f"; sudo tail -60 "$f"; done
+          cd /opt/berlina 2>/dev/null && sudo docker compose logs --tail 50 || true

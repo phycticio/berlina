@@ -16,6 +16,7 @@ conf_before=$(ssh "$BERLINA_SSH" "shasum '$BERLINA_DIR/authelia/generated/config
 
 rsync -a --delete \
   --exclude .git --exclude node_modules --exclude dist --exclude .env --exclude '*.before-*' \
+  --exclude ssl/ --exclude '*.pem' --exclude '*.key' \
   ./ "$BERLINA_SSH:$BERLINA_DIR/"
 
 ssh "$BERLINA_SSH" "export PATH=/Applications/Docker.app/Contents/Resources/bin:/opt/homebrew/bin:\$PATH

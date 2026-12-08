@@ -72,6 +72,13 @@ if [ "${BERLINA_PROXY:-}" = caddy ] && [ "${BERLINA_PROXY_TLS:-}" = internal ]; 
   chmod 600 "$CA/root.key"; chmod 644 "$CA/root.crt"
 fi
 
+# Backups (backup.repository): restic's password. Without it the copies can't be read; the recovery kit shows it.
+if [ -n "${BACKUP_REPO:-}" ]; then
+  mkdir -p "$BASE/backup"; chmod 700 "$BASE/backup"
+  make "$BASE/backup/restic.password" 48
+  chmod 600 "$BASE/backup/restic.password"
+fi
+
 # On Linux the app and Authelia run as uid 1000 and read these through read-only mounts; on a Mac, Colima's
 # file sharing maps the owner instead.
 if [ "${BERLINA_PLATFORM:-}" = linux ] && [ "$(id -u)" = 0 ]; then
