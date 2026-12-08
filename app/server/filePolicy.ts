@@ -6,8 +6,8 @@ import { basename, dirname, join } from 'node:path';
  * The parsing below follows Charlie's local/elements-mcp/policy.mjs, so Berlina never writes a file that
  * Charlie would reject (Charlie keeps the previous policy in force if a new one is invalid).
  *
- *   users:          { "javier": "<LibreChat user id>", ... }
- *   folders:        { "JAVIER": ["javier"], "ESPAI KORA": ["*"], ... }   "*" = everyone
+ *   users:          { "ben": "<LibreChat user id>", ... }
+ *   folders:        { "BEN": ["ben"], "CASA": ["*"], ... }   "*" = everyone
  *   hidden_names / hidden_folders: shell patterns hidden from everyone, on every path segment
  * Keys starting with "_" are comments for Charlie and are kept as they are.
  */
@@ -33,6 +33,7 @@ export const SYSTEM_NAMES = [
   '.DS_Store', '._*', '.Spotlight-V100', '.fseventsd', '.Trashes', '.TemporaryItems', '.DocumentRevisions-V100*',
   '.com.apple.timemachine.supported', '.HFS+ Private Directory Data*', '.journal', '.journal_info_block',
   '.PKInstallSandboxManager*', 'Icon\r', '.localized', '.berlina-*',
+  'lost+found', // ext4's recovery folder at the top of Linux drives (root-only)
 ];
 
 export interface Policy {

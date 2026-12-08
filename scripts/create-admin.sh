@@ -7,7 +7,8 @@ set -euo pipefail
 export PATH="/Applications/Docker.app/Contents/Resources/bin:/opt/homebrew/bin:$PATH"
 cd "$(dirname "$0")/.."
 
-read -rp "Username [javier]: " U </dev/tty; U=${U:-javier}
+read -rp "Username: " U </dev/tty
+[[ $U =~ ^[a-z][a-z0-9._-]{1,31}$ ]] || { echo "A username is lowercase letters, digits, . _ or -." >&2; exit 1; }
 existing=$(docker compose exec -T app node --disable-warning=ExperimentalWarning server/cli.ts list-users | cut -f1)
 if grep -qx "$U" <<<"$existing"; then
   echo "$U exists; setting a new password."

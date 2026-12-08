@@ -1,14 +1,20 @@
 import { readFileSync, statfsSync } from 'node:fs';
 
-/** The file written by the es.mody.berlina.host-status launchd job (see local/host-status.py). */
+/**
+ * The file written by Berlina's host-status job: local/host-status.py (launchd, macOS) or
+ * local/host-status-linux.py (systemd timer, Linux). The Mac's file has no `platform`; it means macOS.
+ */
 export interface HostStatus {
   version: number;
+  platform?: 'macos' | 'linux';
   generated_at: string;
   interval_seconds: number;
   host: {
     name: string;
     model: string | null;
     macos: string | null;
+    /** The operating system and version, e.g. "Ubuntu 24.04.1 LTS" (Linux; the Mac uses `macos`). */
+    os?: string | null;
     cpus: number;
     boot_time: string | null;
     uptime_seconds: number | null;
@@ -55,10 +61,12 @@ export interface Alert {
 }
 
 export interface HostView {
+  /** Where Berlina runs (server.platform in berlina.yaml), so the page has the right words before any status. */
+  platform: 'macos' | 'linux';
   status: HostStatus | null;
   ageSeconds: number | null;
   stale: boolean;
-  /** Disk of the Colima VM (Docker images, volumes, containers), measured from inside the container. */
+  /** Docker's disk (images, volumes, containers; on a Mac the Colima VM's), measured from inside the container. */
   vmDisk: { size: number; used: number; free: number } | null;
   alerts: Alert[];
 }
@@ -69,14 +77,16 @@ const IGNORED_JOB_EXITS = new Set<string>();
 export function alertsFor(s: HostStatus | null, ageSeconds: number | null, vmDisk: HostView['vmDisk']): Alert[] {
   const alerts: Alert[] = [];
   if (!s) {
-    alerts.push({ level: 'bad', text: 'No status from the Mac yet. Is the es.mody.berlina.host-status job loaded?' });
+    alerts.push({ level: 'bad', text: "No status from the server yet. Is Berlina's host-status job running?" });
     return alerts;
   }
+  const mac = s.platform !== 'linux';
+  const machine = mac ? 'the Mac' : 'the server';
   if (ageSeconds !== null && ageSeconds > s.interval_seconds * 3) {
-    alerts.push({ level: 'warn', text: `The Mac's status is ${Math.round(ageSeconds / 60)} minutes old; the status job may have stopped.` });
+    alerts.push({ level: 'warn', text: `${mac ? "The Mac's" : "The server's"} status is ${Math.round(ageSeconds / 60)} minutes old; the status job may have stopped.` });
   }
   for (const name of s.missing_volumes) {
-    alerts.push({ level: 'bad', text: `${name} is not mounted. If the Mac restarted, the drive may need to be replugged.` });
+    alerts.push({ level: 'bad', text: `${name} is not mounted. If ${machine} restarted, the drive may need to be replugged.` });
   }
   for (const v of s.volumes) {
     if (v.used_percent === null) continue;
@@ -88,13 +98,16 @@ export function alertsFor(s: HostStatus | null, ageSeconds: number | null, vmDis
   }
   if (vmDisk && vmDisk.size) {
     const pct = (vmDisk.used / vmDisk.size) * 100;
-    if (pct >= 85) alerts.push({ level: pct >= 95 ? 'bad' : 'warn', text: `The Colima VM disk is ${Math.round(pct)}% full (Docker images and volumes).` });
+    const disk = mac ? 'The Colima VM disk' : "Docker's disk";
+    if (pct >= 85) alerts.push({ level: pct >= 95 ? 'bad' : 'warn', text: `${disk} is ${Math.round(pct)}% full (Docker images and volumes).` });
   }
-  if (!s.colima) alerts.push({ level: 'bad', text: 'Colima status is unknown.' });
-  else if (s.colima.status !== 'Running') alerts.push({ level: 'bad', text: `Colima is ${s.colima.status}.` });
+  if (mac) {
+    if (!s.colima) alerts.push({ level: 'bad', text: 'Colima status is unknown.' });
+    else if (s.colima.status !== 'Running') alerts.push({ level: 'bad', text: `Colima is ${s.colima.status}.` });
+  }
   if (s.battery) {
     if (s.battery.on_ac_power === false) {
-      alerts.push({ level: 'bad', text: `The Mac is running on battery (${s.battery.percent}%). Is the power out or the charger unplugged?` });
+      alerts.push({ level: 'bad', text: `${mac ? 'The Mac' : 'The server'} is running on battery (${s.battery.percent}%). Is the power out or the charger unplugged?` });
     }
     if (s.battery.health && s.battery.health !== 'Good') alerts.push({ level: 'warn', text: `Battery health is "${s.battery.health}".` });
   }
@@ -134,6 +147,7 @@ export function hostView(
   const ageSeconds = status ? Math.max(0, Math.round((now - Date.parse(status.generated_at)) / 1000)) : null;
   const vmDisk = vmDiskUsage(vmDiskPath);
   return {
+    platform: status?.platform ?? (process.env.BERLINA_PLATFORM === 'linux' ? 'linux' : 'macos'),
     status,
     ageSeconds,
     stale: !status || (ageSeconds ?? 0) > (status.interval_seconds ?? 300) * 3,

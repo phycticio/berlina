@@ -1,11 +1,44 @@
-# Berlina's settings for one server: where things are on it. Copy this file to berlina.yaml (not in git)
-# and edit it. scripts/config.mjs turns berlina.yaml into compose.override.yaml (merged by Docker Compose)
-# and .config.env (read by the scripts); scripts/deploy.sh runs it first. Never edit those two by hand.
+# Berlina's settings for one server. Copy this file to berlina.yaml (not in git) and edit it.
+# scripts/config.mjs turns berlina.yaml into compose.override.yaml (merged by Docker Compose), Authelia's
+# configuration (authelia/generated/configuration.yml) and .config.env (read by the scripts); scripts/deploy.sh
+# runs it first. Never edit those files by hand.
 
 server:
-  ssh: home.example                       # where scripts/deploy.sh copies the project (an ssh host)
-  project_dir: /Volumes/SSD/berlina       # the project folder on the server
-  control_dir: /Users/me/berlina-control  # outside the project: secrets/, status/, logs/, backups/, bin/
+  ssh: berlina.example.com                # where scripts/deploy.sh copies the project (an ssh host)
+  project_dir: /opt/berlina               # the project folder on the server
+  control_dir: /var/lib/berlina-control   # outside the project: secrets/, status/, logs/, backups/, bin/
+  platform: linux                         # linux, or macos-colima (Docker in Colima on a Mac)
+  # docker_gid: 999                       # the group that owns /var/run/docker.sock on the server; found
+  #                                       # automatically when config.mjs runs there (991 on macos-colima)
+
+# Where Berlina and its sign-in pages are reached.
+site:
+  url: https://berlina.example.com
+  timezone: Europe/Madrid
+  # Sign-in pages (Authelia). Apps behind Berlina's login must be on one of these domains: its cookie only works
+  # inside one domain. The first entry is also the OIDC issuer that apps with "Sign in with Berlina" use.
+  sign_in:
+    - domain: example.com
+      url: https://auth.example.com
+
+# Email (optional). Without it, nothing is emailed: the one-time codes for setting up 2FA go to a file and admins
+# see them on Berlina's People page, and share links can't be sent by email.
+# The login is two files: <control_dir>/secrets/authelia/<secret>.username and <secret>.password.
+# mail:
+#   host: smtp.example.com
+#   port: 587                 # STARTTLS; 465 for TLS from the start
+#   from: berlina@example.com
+#   secret: smtp
+
+# What sits in front of Berlina: none (anything you set up yourself), or npm (Nginx Proxy Manager:
+# scripts/npm-setup.sh creates the hosts, and Berlina shows NPM's logs on the Docker and sites page).
+proxy:
+  type: none
+  # npm_volume: proxy_data    # with type npm: NPM's data volume
+
+# Groups people can be put in, besides admins (everything, always with a second factor) and family (the apps
+# and folders they are given). Usually one per app, so someone can get that app and nothing else.
+groups: [chat]
 
 # Drives in the file manager, in this order. Each is mounted in the app at /files/<id>.
 #   id:             lowercase letters, digits and "-"; used in links, so don't change it later
@@ -16,30 +49,75 @@ server:
 drives:
   - id: media
     name: Media
-    path: /Volumes/Media
+    path: /mnt/media
     writable: true
-  - id: shared
-    name: Shared
-    path: /Volumes/Shared
-    writable: true
-    charlie_policy: true
   - id: archive
     name: Archive
-    path: /Volumes/Archive
+    path: /mnt/archive
     writable: false
 
 # Small copies of photos for the file browser (app/server/previews.ts). Put it on a fast drive.
 previews:
-  dir: /Volumes/SSD/.berlina-previews
+  dir: /var/lib/berlina-previews
   max_bytes: 53687091200   # 50 GB; the least recently used copies go first
 
-# Other apps on the server. Berlina's scripts set them up or read their state; leave out the ones you don't run.
-apps:
-  charlie_control: /Users/me/charlie-control   # Charlie's control folder: Elements policy, Jellyfin status
-  charlie: /Volumes/SSD/charlie                 # Charlie's project folder (scripts/sso-charlie.sh)
-  npm: /Users/me/web/npm                        # Nginx Proxy Manager's compose folder
-  uptime_kuma: /Users/me/web/uptime-kuma
-  navidrome: /Users/me/web/navidrome
-  akaunting: /Users/me/web/akaunting
-  mody_cloud: /Volumes/SSD/mody.cloud           # mody.cloud's project folder (its .env names the Kuma URL)
-  jellyfin_data: /Users/me/Library/Application Support/jellyfin   # Jellyfin's data folder (it runs on the Mac)
+# The apps on Berlina's home page. Each person sees the ones shared with one of their groups.
+launcher:
+  - id: chat
+    name: Chat
+    url: https://chat.example.com
+    description: AI assistants
+    groups: [admins, family, chat]
+    sso: true                 # it signs in through Berlina
+    # same_tab: true          # open it in the same tab
+
+# Authelia for the apps behind Berlina's login (written into Authelia's configuration).
+sso:
+  # Forward-auth rules for apps that have no login of their own; the first matching rule wins, and anything
+  # else on the sign-in domains is denied. https://www.authelia.com/configuration/security/access-control/
+  access_rules: []
+  #  - domain: status.example.com
+  #    subject: group:admins
+  #    policy: two_factor
+
+  # Who may sign in to each app with "Sign in with Berlina" (OIDC).
+  oidc_policies:
+    chat:
+      default_policy: deny
+      rules:
+        - { policy: two_factor, subject: 'group:admins' }
+        - { policy: one_factor, subject: 'group:family' }
+        - { policy: one_factor, subject: 'group:chat' }
+
+  # Apps that sign in with OIDC. Leave client_secret out: scripts/gen-secrets.sh makes one per client
+  # (the digest Authelia reads is /secrets/oidc-client-<client_id>.digest).
+  oidc_clients:
+    - client_id: chat
+      client_name: Chat
+      authorization_policy: chat
+      consent_mode: implicit
+      require_pkce: true
+      pkce_challenge_method: S256
+      redirect_uris: [https://chat.example.com/oauth/openid/callback]
+      scopes: [openid, profile, email]
+      response_types: [code]
+      grant_types: [authorization_code]
+      token_endpoint_auth_method: client_secret_post
+
+# Music app passwords (optional): lets people make a password for Subsonic apps, through Navidrome's API.
+# music:
+#   url: http://host.docker.internal:4533
+#   public_url: https://music.example.com
+#   admin_user: berlina
+#   groups: [admins, family]
+
+# Other apps on the server that Berlina's scripts set up or read. Leave out the ones you don't run.
+# apps:
+#   charlie_control: /opt/charlie-control   # Charlie's control folder: Elements policy, Jellyfin status
+#   charlie: /opt/charlie                   # Charlie's project folder (scripts/sso-charlie.sh)
+#   npm: /opt/npm                           # Nginx Proxy Manager's compose folder
+#   uptime_kuma: /opt/uptime-kuma
+#   navidrome: /opt/navidrome
+#   akaunting: /opt/akaunting
+#   mody_cloud: /opt/mody.cloud             # mody.cloud's project folder (its .env names the Kuma URL)
+#   jellyfin_data: /var/lib/jellyfin        # Jellyfin's data folder

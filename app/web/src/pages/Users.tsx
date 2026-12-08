@@ -3,22 +3,23 @@ import { api, type LoginServiceMessage, type Me, type User } from '../api';
 import { Dialog } from '../components';
 import { MusicPasswordShown, type MusicPassword } from './Account';
 
-const MUSIC_GROUPS = ['admins', 'family', 'navidrome'];
 
 type Editing = { mode: 'new' } | { mode: 'edit'; user: User } | { mode: 'password'; user: User } | null;
 
 export function Users({ me }: { me: Me }) {
   const [users, setUsers] = useState<User[] | null>(null);
   const [groups, setGroups] = useState<string[]>([]);
+  const [musicGroups, setMusicGroups] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState<Editing>(null);
   const [music, setMusic] = useState<{ name: string; result: MusicPassword } | null>(null);
 
   const load = useCallback(() => {
-    api<{ users: User[]; groups: string[] }>('/api/users')
+    api<{ users: User[]; groups: string[]; musicGroups?: string[] }>('/api/users')
       .then((r) => {
         setUsers(r.users);
         setGroups(r.groups);
+        setMusicGroups(r.musicGroups ?? []);
       })
       .catch((e: Error) => setError(e.message));
   }, []);
@@ -81,7 +82,7 @@ export function Users({ me }: { me: Me }) {
                     <button className="ghost" onClick={() => setEditing({ mode: 'password', user: u })}>
                       Set password
                     </button>
-                    {!u.disabled && u.groups.some((g) => MUSIC_GROUPS.includes(g)) && (
+                    {!u.disabled && u.groups.some((g) => musicGroups.includes(g)) && (
                       <button className="ghost" onClick={() => void newMusicPassword(u)}>
                         Music password
                       </button>

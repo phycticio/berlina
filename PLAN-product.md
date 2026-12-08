@@ -1,0 +1,284 @@
+# Berlina as a product: open source, installed with one script
+
+Written on 2026-12-08 from the repo as it is on that day (`4a0bc48` plus the uncommitted Bookmarks work).
+
+## Goal
+
+- Berlina's code is open source. The business is selling its **installation, configuration, migration and upkeep** as a consultancy, to self-employed people (autónomos) and small companies.
+- The pitch: stop paying per-seat subscriptions, own your data, and have AI assistants for everyday work.
+- One command installs a working Berlina on a fresh machine, with SSO and 2FA working from the first login.
+- Later: a Berlina page on mody.cloud and another on phycticio.com.
+
+### What a client gets
+
+| Part | What it does | Status today |
+|---|---|---|
+| **Files** | Browse the drives (or the parts of them) you choose; share links without moving files, with password and end date; read-only drives with their health; zip downloads of several items | Built (README → Files, Share links) |
+| **Office suite** | Documents, spreadsheets and presentations in the browser, on the files in Berlina | To do (phase 10) |
+| **Charlie** | A customised LibreChat with assistants, plus the **market**: an agent that answers "what can replace X / do Y for me" using only the apps Berlina can install | Charlie runs on home.local; the market is new |
+| **Uptime Kuma** | Monitoring of every service, alerts | Runs on home.local, set up by hand |
+| **Authelia** | SSO, 2FA, passkeys, login bans | Built |
+| **Server** | The whole machine: devices, drives, connected apps, background jobs | Built for macOS only |
+| **Docker** | Containers, images, logs, start/stop/restart: a replacement for Docker Desktop's free features | Built |
+
+## What ties Berlina to home.local today
+
+Everything below must become a setting, a template or an optional module before a stranger can install Berlina.
+
+| Coupling | Where | What it becomes |
+|---|---|---|
+| Domains `mody.es`, `mody.cloud`, `phycticio.com` hard-coded (≈200 places) | `authelia/configuration.yml`, `npm-setup.sh`, every `sso-*.sh`, `money/`, `compose.yaml`, defaults in `app/server/config.ts`, tests | `domain:` in `berlina.yaml`; every file that names a host is rendered from a template |
+| Nginx Proxy Manager, driven through its API, with certificate numbers (`#11`, `#30`) | `npm-setup.sh`, `sso-*.sh`, `auth-theme.sh`; the app reads NPM's logs from the external volume `proxy_data` | A **Caddy** service inside Berlina's compose (automatic certificates, native `forward_auth`), plus a "bring your own proxy" mode that prints snippets (that's how home.local keeps NPM) |
+| Cloudflare in front of everything (and its 100 MB body cap shaping tus chunk sizes) | Docs, `npm-setup.sh` checks | One of several exposure modes, not a requirement (see Exposure) |
+| macOS host: Colima, launchd, `diskutil`, `pmset`, `/Applications/Docker.app` in `PATH`, virtiofs FUSE magic `0x65735546` | `local/host-status.py`, `install-host-jobs.sh`, `deploy.sh`, `BERLINA_DRIVE_FS_TYPE` | A **host agent** with a Linux collector (systemd timer, `lsblk`, `smartctl`, `findmnt`) and the existing macOS one; "drive not connected" becomes "path is not a mount point" on both |
+| Image built on the server (`build: ./app`, `deploy.sh` rsyncs the source) | `compose.yaml`, `deploy.sh` | Prebuilt multi-arch images (amd64 + arm64), pinned by digest; `build:` only in a dev override |
+| Static Authelia access rules and OIDC clients for this household's apps and groups | `authelia/configuration.yml` | Generated from the enabled modules' manifests |
+| Retrofit SSO scripts that change already-running apps (temporary API keys, DB inserts) | `scripts/sso-*.sh` | Modules that install each app **with SSO already on**; the retrofit scripts move to `contrib/` |
+| Household-only parts | `money/`, `fix-phycticio.sh`, `fix-navidrome-db.sh`, `money-migrate-akaunting.py`, Charlie's Elements `policy.json` coupling | Optional modules (money), `contrib/home.local/`, or the private repo |
+| Brevo SMTP assumed | `compose.yaml`, Authelia notifier | Optional SMTP in the wizard; without it, Authelia's filesystem notifier and codes on the People page (Berlina already did this before 2026-11-30) |
+| Docker API pinned to `v1.47` in the socket proxy | `compose.yaml` | Preflight checks the engine's supported API range (Docker 27+) |
+| Docker's address pools exhausted on home.local | README → Gotchas | The installer sets `default-address-pools` on a fresh Docker, and Berlina's own networks use fixed subnets |
+| First names and home paths in tests and docs (`mariana`, `javo`, `/Users/javo`) | tests, `PLAN*.md`, `README.md` | Neutral fixtures (`alice`, `bob`); the home.local diary moves to the private repo. No emails or LAN addresses are in the public history (checked 2026-12-08). |
+
+## Principle
+
+**Berlina is a tool for autonomy, not for control.** The client decides what runs, which AI provider sees their data (or none), and who can get in, the consultant included. Berlina sends nothing home: no telemetry, no licence check, no account with us.
+
+## Decided on 2026-12-08
+
+| # | Question | Decision |
+|---|---|---|
+| 1 | Domains | `berlina.mody.es` stays the owner's own Berlina (the reference install). **`berlina.mody.cloud` is the product's site**: sales, promotion and the documentation, as a site of mody.cloud's WordPress multisite. The install command lives there too (`https://berlina.mody.cloud/install.sh`, see phase 9) |
+| 2 | First supported OS | **Ubuntu 24.04 LTS** (amd64 and arm64). Two pilot users test it first. Debian and macOS come later |
+| 3 | Reverse proxy | **Caddy bundled**; NPM only as "bring your own proxy" (home.local) |
+| 4 | Licence | **AGPL-3.0** |
+| 5 | AI models | **Any provider the client wants**: an OpenAI-compatible URL, the big APIs, EU providers, local Ollama, or none. Nothing is preselected; the wizard says plainly where the conversations go for each choice |
+| 6 | Who sells the consultancy | The owner's partner, as a self-employed person (autónomo). Details in `PRIVATE.md`, not in git |
+| 7 | Where market leads go | (recommendation, not yet confirmed) an email to the consultant through the install's SMTP, with the client's consent, plus a copy in Berlina |
+| 8 | Code host and images | (recommendation, not yet confirmed) GitHub `phycticio/berlina` (already public) with a Codeberg mirror; images on GHCR |
+| 9 | Apps in v1 | (recommendation, not yet confirmed) Core + Uptime Kuma + Charlie with the market; then Immich, Jellyfin, Navidrome, Firefly III, the office suite |
+
+## Product shape
+
+### Core (always installed)
+
+| Service | Image | Role |
+|---|---|---|
+| `caddy` | `caddy` (pinned) | Ports 80/443, certificates, `forward_auth` to Authelia, access logs (JSON) that the Docker/sites pages read instead of NPM's |
+| `app` | `berlina-app` | Portal, Files, Server, Docker, People, Shares, Bookmarks |
+| `authelia` | `authelia/authelia` | SSO, OIDC provider, 2FA, passkeys |
+| `socket-proxy` | `wollomatic/socket-proxy` | Filtered Docker API (unchanged allowlist) |
+
+Plus the **host agent** on the machine (systemd timer on Linux, launchd on macOS), which writes `status/host.json` as today and opens no port.
+
+### Modules
+
+Each module is a folder: `modules/<id>/` with
+
+- `module.yaml`: id, name, version, images pinned by digest, RAM and disk it needs, ports, which subdomain, how it signs in (`oidc`, `forward-auth`, `header`, `none`), Authelia rules and OIDC client it needs, health check, backup paths, catalog entry (below);
+- `compose.yaml.tmpl`: its services, rendered with the install's settings;
+- `hooks/`: `pre-install`, `post-install` (seed settings, create the admin through the app's API), `backup`, `restore`, `upgrade`.
+
+Modules in this plan: `kuma`, `charlie` (LibreChat, MongoDB, pgvector + rag_api, SearXNG, the `catalog` MCP), then `immich`, `jellyfin`, `navidrome`, `money` (Firefly III, Ghostfolio), `office`. Installing an app **with SSO on from the start** is much simpler than what `sso-*.sh` do today (no temporary API keys, no account linking).
+
+### One domain, subdomains
+
+- Default layout for a base domain `example.com`: `berlina.`, `auth.`, `chat.` (Charlie), `status.` (Kuma), and one per module (`photos.`, `video.`, `music.`, …), each overridable.
+- One cookie domain means one Authelia portal, which removes the three `auth.*` hosts home.local needs. Several domains stay possible as an advanced setting (home.local's case).
+
+### Exposure (how the outside reaches the box)
+
+The wizard asks which one; the rest of the install is the same.
+
+| Mode | For | How |
+|---|---|---|
+| **Public** | A VPS, or an office with a fixed IP and ports 80/443 forwarded | Caddy gets Let's Encrypt certificates over HTTP-01. Preflight checks that the domain resolves to this machine and that port 80 is reachable from outside |
+| **Tunnel** | A box behind CGNAT or a router the client can't touch | WireGuard to a small EU VPS that runs only a relay (Caddy or a TCP pass-through); certificates still live on the box. Offered as a consultancy add-on |
+| **Private** | Clients who only need it at the office or over VPN | LAN or WireGuard/Tailscale only, DNS-01 certificates (if the DNS provider has an API) or Caddy's internal CA installed on each device |
+| **Behind an existing proxy** | home.local, or a client with NPM/Traefik already | No Caddy; the installer prints the proxy host and forward-auth snippets to paste |
+
+Cloudflare in front works with Public mode, but it is not the default: it is a US service (against mody.cloud's rule) and caps uploads at 100 MB per request.
+
+## The installer
+
+### How a person starts it
+
+```sh
+curl -fsSL https://berlina.mody.cloud/install.sh | sh
+```
+
+and, for those who want to read it first:
+
+```sh
+curl -fsSLO https://berlina.mody.cloud/install.sh && less install.sh && sh install.sh
+```
+
+`install.sh` is a short POSIX bootstrap (≈150 lines). It:
+
+1. detects the OS and architecture and refuses unsupported ones with a clear message;
+2. downloads the pinned release tarball, `SHA256SUMS` and its **minisign** signature, verifies both with the public key embedded in the script, and stops on any mismatch;
+3. unpacks it to `/opt/berlina` (Linux) or `~/berlina` (macOS) and installs the `berlina` command;
+4. runs `berlina install`, passing through its flags.
+
+Everything else lives in the `berlina` command, so the same code installs, repairs and upgrades.
+
+### `berlina install`, step by step
+
+| Step | What happens | Stops when |
+|---|---|---|
+| 1. Preflight | OS, arch, CPU, RAM, free disk, time sync, ports 80/443 free (Public mode), DNS for each subdomain, outbound HTTPS, existing Docker version and its API range, whether another Berlina is here | Anything required is missing; it prints what to do and changes nothing |
+| 2. Docker | Linux: Docker Engine from Docker's own apt repository, `default-address-pools`, log rotation. macOS: Homebrew, Colima (vz, virtiofs) with the drives mounted, and a login job that starts Colima after the drives mount (what `local.colima` does on home.local) | The install fails; the log says which command |
+| 3. Wizard | In Spanish or English: base domain, exposure mode, admin (username, name, email, password), drives (path, name, writable or not), SMTP (optional), AI provider and key (if Charlie), modules to install. Shows the RAM and disk the chosen modules need against what the machine has | The admin cancels |
+| 4. Settings | Writes `berlina.yaml` (validated against a JSON Schema) | Invalid answers (re-asks) |
+| 5. Secrets | `gen-secrets.sh` generalised: one secret set per module, never overwritten, mode 600, under `<control_dir>/secrets` | — |
+| 6. Render | `config.mjs` grows into the single renderer: `compose.override.yaml`, `Caddyfile`, Authelia's `configuration.yml`, each module's files (`librechat.yaml`, …) | A template leaves a placeholder unfilled |
+| 7. Pull and start | Pulls images by digest, starts services in dependency order, waits for each health check | A service isn't healthy in time: prints its last log lines and stops, the rest stays up |
+| 8. First admin | `cli.ts create-user --admin` with the wizard's password (through the environment, as `create-admin.sh` does) | — |
+| 9. Module hooks | Each module's `post-install` (Kuma monitors for every service, Charlie's agents and the market, app admin accounts linked to the Berlina admin) | A hook fails: the module is marked failed, the core stays up |
+| 10. Host agent and backups | Installs the systemd timer or launchd job; schedules the nightly backup | — |
+| 11. Report | The URLs, how to enrol 2FA (passkey first), where the recovery kit is, and the next steps | — |
+
+Every run writes `<control_dir>/logs/install-<date>.log` with secrets redacted. It never prints environment values, only their names.
+
+### Properties the installer must have
+
+- **Idempotent.** Running it again on a healthy install changes nothing; on a broken one it repairs (re-renders, restarts what's unhealthy). Secrets and data are never regenerated.
+- **Non-interactive.** `berlina install --answers answers.yaml` gives the consultant the same result without questions, for repeatable client installs. `--plan` shows what would change without changing it.
+- **Recovery kit.** At the end it writes one file the client must keep offline: the admin's recovery steps, the backup encryption key, the restore command. Without the backup key, backups are useless.
+- **No surprises on shared machines.** On a machine that already runs containers, it uses only its own compose projects, networks and volumes, refuses to take ports in use, and never prunes anything it didn't create.
+
+### Lifecycle commands
+
+| Command | What it does |
+|---|---|
+| `berlina status` | Services, health, versions, free space, certificate expiry, last backup |
+| `berlina update` | Downloads and verifies the next release, backs up, applies migrations, restarts, checks health, and **rolls back** to the previous images if health fails |
+| `berlina backup` / `restore` | Encrypted backups with **restic**: SQLite databases (through `.backup`, not a file copy), Authelia storage, secrets, module data (Mongo dump, Postgres dump). Targets: a local disk plus an off-site one (an EU S3-compatible bucket or a second Berlina). Restore is tested in CI |
+| `berlina app add/remove <id>` | Installs or removes a module (remove keeps its data unless `--purge`) |
+| `berlina doctor` | The preflight again plus known gotchas (drive not mounted, address pools, clock, certificate renewals, Docker API range) |
+| `berlina support-bundle` | A redacted report (versions, health, logs without secrets) the client can send the consultant |
+| `berlina uninstall` | Stops and removes Berlina; data stays unless `--purge` |
+
+## Charlie and the market
+
+### Charlie as a module
+
+- LibreChat pinned by digest, MongoDB, pgvector + `rag_api`, SearXNG for web search. Login through Authelia from the first start (`OPENID_*` set by the installer, local email login off), so none of `sso-charlie.sh`'s account linking is needed.
+- `librechat.yaml` rendered from the provider the wizard chose. Speech-to-text only when the provider offers it.
+- Starter agents that make sense for any client: a general assistant, a documents assistant (file search on their uploads), the **market**, and, for admins, a server assistant using a read-only version of the `homeserver` MCP.
+- The household MCPs (money, investments, Elements, WordPress) stay out of the product for now; each can become a module later.
+
+### The catalog: one source of truth
+
+`catalog/apps/<id>.yaml`, one file per app Berlina can install (or will soon), used by the installer, the market agent and the website:
+
+| Field | Example |
+|---|---|
+| `id`, `name`, `category` | `immich`, Immich, Photos |
+| `description` (es, en) | What it is, in two lines |
+| `replaces` | Google Photos, iCloud Photos, with the plan and **price per month, the date it was checked and the source** |
+| `fits` / `does_not_fit` | Honest limits ("no shared editing", "mobile apps are third-party") |
+| `needs` | RAM, disk, CPU/GPU, whether it needs the public internet |
+| `sign_in` | `oidc` / `forward-auth` / `header` / own login |
+| `mobile` | Official apps and their stores |
+| `licence`, `upstream`, `maintainer_country` | AGPL-3.0, URL, Germany |
+| `status` | `available`, `beta`, `planned` |
+| `module` | The module that installs it |
+
+A test fails when a price is older than six months, so the savings claims stay true.
+
+### The market agent
+
+- An MCP server `catalog` (read-only, no network, ships with Charlie) with tools: `search_apps(need, constraints)`, `get_app(id)`, `compare(current_tools[])`, `estimate_savings(subscriptions[])` (seats × price per month × 12 against the box, power and the support plan) and `request_install(app_ids, contact, note)`.
+- Its instructions, like Charlie's other agents: facts only from tool results; **it never recommends an app that isn't in the catalog**; it says plainly when nothing fits; it states trade-offs (who maintains it, what hardware, what changes for the team); `planned` apps are offered as "coming", not as available.
+- `request_install` sends the lead to the consultant (decision 7) with the client's consent shown first, and shows the client what was sent.
+- Inside a client's Berlina it shows what else they could install (upsell). A public demo on the website would cost model tokens per visitor: start with a static catalog search on the site and a demo on request; revisit once there is traffic.
+
+## Open-sourcing
+
+- The repo is **already public** (`phycticio/berlina`, first commit 2026-12-02, after the personal data was moved to `PRIVATE.md`). The history has no emails or LAN addresses; it does have first names, `/Users/javo` paths and the home domains, in tests and docs. Replace them going forward; rewriting history isn't worth it for that.
+- Split: the public repo holds the product; a **private repo** holds home.local's `berlina.yaml`, `PRIVATE.md`, the operations diary now in `README.md`, `money/` until it is a module, and the retrofit scripts.
+- Licence file (AGPL-3.0), `SECURITY.md` (how to report a vulnerability, a contact address), `CONTRIBUTING.md`, a changelog.
+- Releases: semver tags, CI builds and tests, multi-arch images with SBOMs, a signed tarball. Nothing is deployed from a working tree any more, home.local included, once phase 3 is done.
+- Before the website: check that "Berlina" is free to use as a product name in Spain and the EU (OEPM and EUIPO searches), and the domains for it.
+- Third-party licences: the apps Berlina installs keep theirs (LibreChat MIT, Authelia Apache-2.0, Uptime Kuma MIT, Immich AGPL-3.0, …). Berlina installs their official images; it doesn't redistribute changed copies, so their terms are met by linking to them in the catalog.
+
+## The consultancy (what the code must support)
+
+The services the plan assumes, so the installer and the docs serve them:
+
+| Service | What the client gets | Tools it relies on |
+|---|---|---|
+| Diagnosis | A list of their subscriptions and what each costs, a savings estimate, a proposal | The market agent, `estimate_savings`, the catalog prices |
+| Hardware | A recommended box (or their own machine, or an EU VPS) sized for the chosen modules | The `needs` in the catalog, preflight |
+| Installation | Berlina installed, SSO and 2FA enrolled for each person, drives mapped | `berlina install --answers` |
+| Migration | Their files and photos moved from Google Drive, Dropbox, iCloud | The method from the Google Drive → Berlina migration (2026-12-05) turned into a documented procedure |
+| Training | A session per team, short guides per app | The catalog's descriptions, Berlina's help pages |
+| Upkeep (monthly) | Updates, backup checks, monitoring alerts to the consultant, support | `berlina update`, restic checks, Kuma alerts to the consultant, `support-bundle` |
+
+Things that belong in the offer and the contract, to check with a gestor or lawyer (not settled here):
+
+- If the consultant can reach client data, a data-processing agreement (RGPD art. 28) is needed, and Berlina should make that access visible: a separate admin account for the consultant, recorded in the audit log, that the client can switch off.
+- Off-site backup is part of every plan; a single box with no off-site copy is not sold.
+- What happens when the client stops paying for upkeep: the install keeps working, and they get the recovery kit and the docs.
+
+## Phases
+
+| # | Phase | Done when |
+|---|---|---|
+| 0 | **Decisions** above. **Done on 2026-12-08** (rows 7-9 follow the recommendation until the owner says otherwise) | Each decision has an answer |
+| 1 | **Config-driven core.** **Built on 2026-12-08, not deployed or committed yet** (see "Phase 1 as built" below). `berlina.yaml` gains `site`, `mail`, `proxy`, `groups`, `launcher`, `music`, `sso`, `server.platform` and `server.docker_gid`; `config.mjs` renders compose, Authelia and the scripts' settings; no hard-coded domain in `app/`, `compose.yaml`, the Authelia template or the core scripts; neutral test fixtures. home.local keeps deploying from the same code with its own `berlina.yaml` | The core has no `mody.`/`phycticio` (only the macOS launchd label is left, for phase 2/7), all tests pass, and home.local's rendered Authelia config is the same as before |
+| 2 | **Linux and Caddy.** **Built and tested in an Ubuntu 24.04 VM on 2026-12-08, not committed** (see "Phase 2 as built"). Caddy service and `forward_auth`; Linux host agent (systemd); a marker-file check for drives; multi-arch images in CI. Still to do: Berlina's access-log pages read NPM's logs only (Caddy's JSON logs next) | A fresh Ubuntu 24.04 VM runs the core by hand (no installer yet) with a public test domain, and every page of Berlina works there |
+| 3 | **Installer core.** **Built and tested on 2026-12-08 (arm64), not committed** (see "Phase 3 as built"). Bootstrap, signature check, preflight, Docker install, wizard, answers file, secrets, render, start, first admin, host agent, report | On fresh Ubuntu 24.04 VMs (amd64 and arm64), then at the two pilot users, one command gives a Berlina you can sign in to with a second factor in under 15 minutes; running it again changes nothing. **arm64: 1 min 2 s, idempotent, 2FA sign-in works.** amd64: `.github/workflows/install-test.yml` covers it, not run yet |
+| 4 | **Lifecycle.** `status`, `update` with rollback, `backup`/`restore` (restic), `doctor`, `support-bundle`, `uninstall` | CI installs release N−1, writes data, updates to N, restores into a fresh VM, and the data is there |
+| 5 | **Modules: Kuma and Charlie.** Kuma with monitors for every service and alerts by email; Charlie with OIDC from the start, the chosen provider, starter agents | Both install from the wizard and from `berlina app add`, signed in through Berlina, no second login |
+| 6 | **Catalog and market.** Catalog files for the v1 apps and the most-asked SaaS replacements; `catalog` MCP; market agent; leads by email | The market answers ten test questions (e.g. "we pay Dropbox Business for 8 people") with only catalog apps, correct prices and dates, and says "nothing fits" when nothing does |
+| 7 | **macOS support** (Colima, launchd), from what home.local already does | The installer works on a clean Mac mini; home.local can move to it later |
+| 8 | **Public release v0.1.0.** Licence, `SECURITY.md`, docs site, signed release, name check | Someone outside the project installs it from the docs alone |
+| 9 | **Websites.** `berlina.mody.cloud`, a site of mody.cloud's WordPress multisite: what it is, the apps (generated from the catalog), a savings calculator, the documentation, the consultancy offer, a contact form; `https://berlina.mody.cloud/install.sh` redirects to the signed `install.sh` of the latest release. A Berlina section on phycticio.com links to it | Both are live and the install command on them works |
+| 10 | **More modules.** Office suite (Collabora Online or OnlyOffice Docs; both limit concurrent editors in their free editions, check before choosing), Immich, Jellyfin, Navidrome, money | Each one: installs with SSO on, backs up and restores, has a catalog entry |
+
+### Phase 1 as built (2026-12-08)
+
+- **Settings.** `berlina.yaml` (see `berlina.example.yaml`): `server.platform` (`linux` or `macos-colima`, which sets the virtiofs drive check), `server.docker_gid` (the socket proxy's group; found from `/var/run/docker.sock` when run on the server), `site` (Berlina's URL, time zone, one sign-in URL per cookie domain; the first is the OIDC issuer), `mail` (optional; without it Authelia's codes go to a file), `proxy` (`npm` or `none`), `groups`, `launcher`, `music` (optional) and `sso` (`access_rules`, `oidc_policies`, `oidc_clients`, passed to Authelia; later the modules will write these).
+- **Generated files.** `config.mjs` now also writes `authelia/generated/configuration.yml` from `authelia/configuration.template.yml` (`#=NAME` markers). The old `authelia/configuration.yml` became the template. Client secrets are always `/secrets/oidc-client-<client_id>.digest`; `gen-secrets.sh` makes one per client in `sso.oidc_clients`.
+- **App.** Groups are `admins`, `family` plus `BERLINA_GROUPS`; launcher apps come from `BERLINA_APPS`; music groups from `BERLINA_MUSIC_GROUPS`; the public URL and issuer are required in production; mail needs both a host and a sender.
+- **Scripts.** `npm-setup.sh` and `auth-theme.sh` take their hosts from `site`, and pick certificates themselves (a wildcard for the parent domain, else one for the host, else a new HTTP-01 one) instead of fixed certificate numbers. `create-admin.sh` has no default username.
+- **Checked:** the tests pass (108, as before); `docker compose config` for home.local differs only by the new variables, the internal SMTP secret paths (`/run/secrets/smtp.*`) and the Authelia file's path; home.local's generated Authelia config is the same, key for key, as the old file; Authelia 4.39.20's `validate-config` accepts both home.local's and the example's.
+- **Household scripts stay where they are** (`sso-*.sh`, `fix-*.sh`, `money*`, `navidrome-app-passwords.sh`, `money/`). They were run once against home.local's apps and still name its domains. Moving them now would change paths the running money stack uses; each one goes to `contrib/home.local/` when the module that replaces it exists.
+- **To deploy on home.local** (the owner runs it): `bash scripts/deploy.sh`. Expect Authelia to restart once (its configuration file moved), which signs people out of the apps behind Berlina's login but not out of Berlina.
+
+### Phase 2 as built (2026-12-08)
+
+- **Caddy** (`proxy.type: caddy`): `config.mjs` adds a `caddy` service (ports 80/443, `caddy:2.11.1-alpine`) and writes `caddy/generated/Caddyfile`: Berlina, each sign-in host, and `proxy.routes` (other apps, behind `forward_auth` to Authelia unless `auth: false`). Caddy has network aliases for Berlina's own names, so the app reaches the sign-in service without leaving the machine (routers often can't loop back). `proxy.tls: acme` (Let's Encrypt, `proxy.email`) or `internal`: Berlina's own certificate authority, made by `gen-secrets.sh` (`<secrets>/caddy/root.crt`, 10 years), which Caddy signs with and the app trusts (`NODE_EXTRA_CA_CERTS`); people install `root.crt` on their devices.
+- **Linux host agent:** `local/host-status-linux.py` (same `host.json` plus `platform: linux`), run as root by `berlina-host-status.timer` every 5 minutes with systemd hardening; it reads mounts from PID 1's view (`findmnt --task 1`, since `ProtectSystem=strict` makes everything look read-only), SMART through `smartctl`, battery from `/sys`. `install-host-jobs.sh` installs the units (with sudo). Expected drives on Linux are the `/mnt/<name>` and `/media/<user>/<name>` mount points the settings use.
+- **Drives on Linux:** a drive counts as connected only when its top folder holds `.berlina-drive` (`scripts/drive-marker.sh` writes it, refusing an empty unmounted folder). On a Mac the virtiofs check stays.
+- **App:** the Server page and alerts use the platform's words (no Colima, "the server"); the Jellyfin card shows only when there is a status; `lost+found` is hidden; secrets are owned by uid 1000 on Linux (`gen-secrets.sh` as root).
+- **CI:** `.github/workflows/images.yml` builds `berlina-app` on native amd64 and arm64 runners (tests run in each build), pushes by digest to GHCR and joins them under one tag. Not pushed yet.
+- **Tested** in a clean Ubuntu 24.04.5 VM (Lima, arm64; Docker 29.1.3 from Ubuntu's packages, socket group 111), with `example.test` names, Caddy with the internal CA, one loop-mounted drive and one missing on purpose, and a `whoami` app behind `forward_auth`: OIDC sign-in ends on Berlina; 16 admin APIs answer 200; a family user gets 403 on admin pages and on the admin-only app; the missing drive is "not connected" (503) and an alert; a folder created through Berlina belongs to uid 1000; a container restart goes through the socket proxy; screenshots of Home, Server, Files, Containers and People in headless Brave. For the test only, admins could sign in with one factor (2FA itself is unchanged from home.local).
+- **Learned for phase 3:** Authelia won't start until the users file has a user, so the installer creates the first admin before starting Authelia. Lima's Ubuntu template brings containerd and nerdctl; the phase 3 test VM should be made with `--containerd none` to be a truly clean Ubuntu.
+
+### Phase 3 as built (2026-12-08)
+
+- **`install.sh`** (POSIX sh, at the repo root): needs root; downloads `SHA256SUMS`, `SHA256SUMS.sig` and `berlina-<version>.tar.gz` from the GitHub release (or `BERLINA_RELEASE_URL`, `file://` for tests); checks the Ed25519 signature with the public key written into it at release time (plain `openssl`, nothing to install), then the checksum; swaps `/opt/berlina` in one step, links `/usr/local/bin/berlina` and runs `berlina install`. A changed tarball or a changed `SHA256SUMS` stops it before anything is touched (tested both).
+- **`bin/berlina`** (bash), in Spanish or English (`LANG`, `--lang`):
+  - `install`: preflight (Ubuntu 24.04, arch, memory, disk, clock, registry, ports 80/443, Docker API range); Docker from Ubuntu's packages (`docker.io`, `docker-compose-v2`, `smartmontools`) with log rotation and a large address pool, only if Docker is missing; the wizard (domain, addresses, internet or private network, time zone, first admin, drives, optional SMTP) or `--answers FILE` (`answers.example.env`; parsed, never run); `/etc/berlina/berlina.yaml` and `answers.env` (no passwords); DNS check; image (`release.env`, or `--image-tar` for tests); `config.mjs` run inside Berlina's own image (no Node on the server); pulls; secrets; host jobs and drive markers; start in order (the app, then the first admin, then Authelia, which needs a user); a report in `/var/lib/berlina/INSTALL-REPORT.txt`. Log in `/var/lib/berlina/logs/` (passwords are read from the terminal or a file, never logged).
+  - `code`: the latest one-time code Authelia wrote (without mail, that's how the admin sets up the second factor); `status`; `preflight`.
+- **`scripts/release.sh VERSION IMAGE KEY OUT`**: tarball of what git knows (no settings, secrets, `PRIVATE.md`, tickets or CI files), `release.env`, `install.sh` with the version and public key, `SHA256SUMS` and its signature.
+- **Tested** in a clean Ubuntu 24.04.5 VM (arm64, no Docker or containerd), with a test key and the image loaded from a file:
+  - one command, non-interactive: **1 min 2 s** from nothing to four healthy containers, Docker included;
+  - again: **4 s, nothing changed** (same containers, same generated files, same secrets);
+  - real two-factor sign-in (the admins' policy as in production): with the password only, Berlina's sign-in stops at Authelia; `berlina code` gives the verification code; TOTP registration; second factor; Berlina's admin pages answer 200 (`tests/install/2fa.sh`). A passkey goes through the same verification code in a browser; it can't be scripted;
+  - update to 0.1.1 with `install.sh`: code swapped, containers kept;
+  - the interactive wizard, answered through a pseudo-terminal.
+- **Not yet:** amd64 (the CI workflow `install-test.yml` installs on both architectures, runs it twice and signs in with 2FA; it has not run, nothing is pushed); the real release key (decision: the owner makes it once, keeps the private half offline); images on GHCR (phase 2's workflow); Berlina's look on the sign-in pages with Caddy (NPM did it with `sub_filter`; Caddy needs another way); Caddy's access logs on Berlina's pages.
+
+home.local is not migrated by this plan. It keeps running as it is, deploying from the same code with its private settings; moving it to the installer (behind its existing NPM) is a separate, later step.
+
+## Risks
+
+- **Support load.** Every client's network is different; Tunnel mode and `doctor` exist to keep that manageable. Start with a few clients on hardware the consultant chose.
+- **Upstream changes.** LibreChat, Authelia and Immich change config formats between versions. Images are pinned and updates go through Berlina's releases, tested in CI, never "latest".
+- **Security promises.** A box in a client's office exposed to the internet is the consultant's reputation. Defaults: 2FA required for admins, login bans, the socket proxy allowlist, automatic security updates for the OS, and a published security policy.
+- **Savings claims.** The pitch rests on prices; the catalog's checked dates and sources keep them honest, and the estimate includes hardware, power and the upkeep plan.
+- **Hardware for local AI.** Local models need far more RAM/GPU than a mini PC has; the default is an EU API with the client's own key, and the market says so.

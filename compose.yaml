@@ -1,8 +1,8 @@
-# Berlina: home server portal and SSO, at https://berlina.mody.es
-# Host folders (drives, secrets, status, the preview cache) aren't in this file: they come from berlina.yaml
-# through compose.override.yaml, which scripts/config.mjs generates and Docker Compose merges automatically.
-# Secrets live in <control_dir>/secrets (see scripts/gen-secrets.sh). NPM reaches both services through
-# host.docker.internal.
+# Berlina: home server portal and SSO.
+# What belongs to one server isn't in this file: addresses, drives, secrets, status, the preview cache, mail,
+# groups and the launcher come from berlina.yaml through compose.override.yaml, which scripts/config.mjs
+# generates and Docker Compose merges automatically. Secrets live in <control_dir>/secrets (see
+# scripts/gen-secrets.sh). The reverse proxy reaches both services through host.docker.internal.
 name: berlina
 
 services:
@@ -16,8 +16,8 @@ services:
     ports:
       - "127.0.0.1:8400:8400"
     environment:
-      BERLINA_PUBLIC_URL: https://berlina.mody.es
-      BERLINA_OIDC_ISSUER: https://auth.mody.es
+      # compose.override.yaml adds BERLINA_PUBLIC_URL and BERLINA_OIDC_ISSUER (site in berlina.yaml), the drives,
+      # groups and launcher apps, and the mail, music and platform settings when berlina.yaml has them.
       BERLINA_OIDC_CLIENT_ID: berlina
       BERLINA_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc-client-berlina.secret   # mounts: compose.override.yaml
       BERLINA_DB: /data/berlina.sqlite
@@ -30,22 +30,6 @@ services:
       # doesn't read the originals again. Where, and the size cap: previews in berlina.yaml.
       BERLINA_PREVIEW_DIR: /previews
       BERLINA_ELEMENTS_POLICY: /elements-policy/policy.json
-      # The drives (drives in berlina.yaml, mounted at /files/<id>, listed in BERLINA_DRIVES) are virtiofs shares
-      # from the Mac (FUSE). A drive missing when Colima started shows up as a
-      # plain folder on the VM disk; Berlina then calls it "not connected" instead of writing into the VM.
-      BERLINA_DRIVE_FS_TYPE: "0x65735546"
-      # Share link emails (server/mail.ts): the same Brevo SMTP relay, login and sender as Authelia.
-      BERLINA_SMTP_HOST: smtp-relay.brevo.com
-      BERLINA_SMTP_PORT: "587"
-      BERLINA_SMTP_USER_FILE: /run/secrets/brevo.username
-      BERLINA_SMTP_PASSWORD_FILE: /run/secrets/brevo.password
-      BERLINA_MAIL_FROM: berlina@mody.es
-      # Music app passwords for Subsonic apps (server/music.ts): Navidrome's API, through the port it publishes on
-      # the host, as the Navidrome admin account "berlina" (scripts/navidrome-app-passwords.sh).
-      BERLINA_NAVIDROME_URL: http://host.docker.internal:4533
-      BERLINA_NAVIDROME_PUBLIC_URL: https://music.mody.cloud
-      BERLINA_NAVIDROME_ADMIN_USER: berlina
-      BERLINA_NAVIDROME_ADMIN_PASSWORD_FILE: /run/secrets/navidrome/berlina-admin.password
       # More libuv threads than the default 4: file work on the drives (virtiofs) is slow, and with only 4 threads one
       # big copy or delete makes every other file read and DNS lookup wait.
       UV_THREADPOOL_SIZE: "16"
@@ -54,14 +38,8 @@ services:
       - authelia_users:/authelia-users
       - authelia_notify:/authelia-notify:ro   # only to show admins the latest one-time code
       # compose.override.yaml adds: the host status folder, the secrets, each drive at /files/<id> (read-only
-      # unless writable), the preview cache at /previews and Charlie's Elements policy at /elements-policy.
-      # NPM's access and error logs, read-only: only the `logs` folder of its data volume, never its database.
-      - type: volume
-        source: npm_data
-        target: /npm-logs
-        read_only: true
-        volume:
-          subpath: logs
+      # unless writable), the preview cache at /previews, Charlie's Elements policy at /elements-policy, and
+      # with proxy.type npm, the logs folder of NPM's data volume at /npm-logs (read-only).
     networks: [default, dockerproxy]
     read_only: true
     tmpfs:
@@ -90,14 +68,14 @@ services:
     ports:
       - "127.0.0.1:9091:9091"
     environment:
-      TZ: Europe/Madrid
+      # compose.override.yaml adds TZ (site.timezone in berlina.yaml).
       X_AUTHELIA_CONFIG_FILTERS: template
       AUTHELIA_SESSION_SECRET_FILE: /secrets/session.secret
       AUTHELIA_STORAGE_ENCRYPTION_KEY_FILE: /secrets/storage.key
       AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET_FILE: /secrets/reset-jwt.secret
       AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET_FILE: /secrets/oidc-hmac.secret
     volumes:
-      - ./authelia/configuration.yml:/config/configuration.yml:ro
+      - ./authelia/generated/configuration.yml:/config/configuration.yml:ro   # scripts/config.mjs writes it
       - authelia_data:/config/data
       - authelia_notify:/config/notify
       - authelia_users:/users:ro
@@ -112,7 +90,7 @@ services:
     image: wollomatic/socket-proxy:1.14.0
     container_name: berlina_socket_proxy
     restart: unless-stopped
-    user: "65534:991"   # 991 is the docker group that owns the socket inside the Colima VM
+    # compose.override.yaml adds user 65534:<group that owns the Docker socket> (server.docker_gid in berlina.yaml).
     read_only: true
     command:
       - '-loglevel=INFO'
@@ -137,9 +115,7 @@ networks:
     internal: true   # no internet; only the app and the proxy
 
 volumes:
-  npm_data:
-    external: true
-    name: proxy_data   # NPM's volume (compose project `proxy`); Berlina mounts only its logs folder
+  # With proxy.type npm, compose.override.yaml adds npm_data: NPM's volume, of which Berlina mounts only the logs.
   app_data:
   authelia_data:
   authelia_users:

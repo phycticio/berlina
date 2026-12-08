@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import nodemailer from 'nodemailer';
 
-/** One email. `fromName` is shown before Berlina's address, e.g. "Javier via Berlina". */
+/** One email. `fromName` is shown before Berlina's address, e.g. "Ben via Berlina". */
 export interface Mail {
   to: string;
   subject: string;
@@ -21,14 +21,14 @@ export function setSender(sender: Sender | null | undefined): void {
 }
 
 /**
- * Sends through the same Brevo SMTP relay and address as Authelia (compose.yaml mounts Authelia's
- * brevo.username and brevo.password). Without BERLINA_SMTP_HOST, mail is not set up and this is null.
+ * Sends through the same SMTP relay, login and sender as Authelia (`mail` in berlina.yaml; compose.override.yaml
+ * mounts the login files). Without BERLINA_SMTP_HOST and BERLINA_MAIL_FROM, mail is not set up and this is null.
  */
 export function mailer(): Sender | null {
   if (override !== undefined) return override;
   const host = process.env.BERLINA_SMTP_HOST;
-  if (!host) return null;
-  const from = process.env.BERLINA_MAIL_FROM ?? 'berlina@mody.es';
+  const from = process.env.BERLINA_MAIL_FROM;
+  if (!host || !from) return null;
   return async (mail) => {
     // The login is read for each batch, so a new SMTP key needs no restart.
     const read = (name: string) => readFileSync(process.env[name] ?? '', 'utf8').trim();

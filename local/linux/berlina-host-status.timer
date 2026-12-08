@@ -1,0 +1,11 @@
+# Berlina: runs berlina-host-status.service every 5 minutes (scripts/install-host-jobs.sh installs it).
+[Unit]
+Description=Berlina host status every 5 minutes
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

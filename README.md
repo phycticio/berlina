@@ -20,13 +20,22 @@ Berlina is the home server's portal and single sign-on (SSO). Steps 1–4 of [PL
 
 ## Settings (`berlina.yaml`)
 
-Everything about *this* server (its ssh name, folders, drives, the preview cache and where the other apps live) is in `berlina.yaml`, which is not in git. `berlina.example.yaml` lists every key with an explanation; copy it to start.
+Everything about *this* server is in `berlina.yaml`, which is not in git: its ssh name and folders, its platform, Berlina's address and sign-in addresses (`site`), mail, the proxy in front, the groups, drives, the preview cache, the launcher's apps, Authelia's rules and OIDC clients for the other apps (`sso`), music app passwords, and where the other apps live. `berlina.example.yaml` lists every key with an explanation; copy it to start. Since 2026-12-08 nothing in the code or in `compose.yaml` names this server's domains (PLAN-product.md, phase 1).
 
-- `scripts/config.mjs` (Node, on the Mac) checks the file and writes two generated files, also not in git:
-  - `compose.override.yaml`: the host folders mounted into the containers (each drive at `/files/<id>`, read-only unless `writable: true`; the secrets; the host status; the preview cache; Charlie's Elements policy) and `BERLINA_DRIVES`, the drive list the app reads. Docker Compose merges it with `compose.yaml` on its own.
+- `scripts/config.mjs` (Node, on the Mac) checks the file and writes three generated files, also not in git:
+  - `compose.override.yaml`: the addresses, drives (`BERLINA_DRIVES`, each at `/files/<id>`, read-only unless `writable: true`), groups (`BERLINA_GROUPS`), launcher apps (`BERLINA_APPS`), mail and music settings, the secrets, the host status, the preview cache, Charlie's Elements policy, NPM's logs (with `proxy.type: npm`), Authelia's time zone and the socket proxy's Docker group. Docker Compose merges it with `compose.yaml` on its own.
+  - `authelia/generated/configuration.yml`: `authelia/configuration.template.yml` filled in with the sign-in cookies, the mail notifier (or a file, without `mail`), `sso.access_rules` plus a final deny, and Berlina's OIDC client plus `sso.oidc_clients`. Edit the template for what every Berlina shares, and `berlina.yaml` for this server.
   - `.config.env`: the same settings for the shell scripts, which load it through `scripts/lib/config.sh` and stop with a message when a setting they need is empty.
-- `scripts/deploy.sh` runs it first and copies all three files to the server. After changing `berlina.yaml`, deploy again.
+- `scripts/deploy.sh` runs it first and copies the generated files to the server. After changing `berlina.yaml`, deploy again.
 - In these docs, `<project_dir>` and `<control_dir>` mean `server.project_dir` and `server.control_dir`, and `<apps.npm>` and the like mean the folders under `apps`.
+
+## Installing on a new server (phase 3, 2026-12-08)
+
+On Ubuntu 24.04, once releases are published: `curl -fsSL https://berlina.mody.cloud/install.sh | sudo sh` (questions) or `… | sudo sh -s -- --answers answers.env` (see `answers.example.env`). Then `sudo berlina code` shows the verification code for setting up the second factor when no mail is set up, and `sudo berlina install` again repairs or applies changed settings. A release is made with `scripts/release.sh`. Details: PLAN-product.md → Phase 3 as built.
+
+## Running on Linux with Caddy (phase 2, 2026-12-08)
+
+`server.platform: linux` and `proxy.type: caddy` in `berlina.yaml` (see `berlina.example.yaml` and PLAN-product.md → Phase 2 as built). On the server, as root: `bash scripts/gen-secrets.sh`, `bash scripts/install-host-jobs.sh`, `bash scripts/drive-marker.sh`, `docker compose up -d app`, `bash scripts/create-admin.sh` (Authelia won't start before there is a user), then `docker compose up -d`. The one-script installer (phase 3) will do these steps.
 
 ## How login works
 

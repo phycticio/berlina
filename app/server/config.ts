@@ -13,8 +13,13 @@ function secretFile(name: string): string {
   return value;
 }
 
-const publicUrl = new URL(process.env.BERLINA_PUBLIC_URL ?? 'https://berlina.mody.es').origin;
-const issuer = (process.env.BERLINA_OIDC_ISSUER ?? 'https://auth.mody.es').replace(/\/+$/, '');
+/** In production the setting must be there (compose.override.yaml, from berlina.yaml); tests get a placeholder. */
+function site(name: string, placeholder: string): string {
+  return process.env.NODE_ENV === 'production' ? required(name) : (process.env[name] ?? placeholder);
+}
+
+const publicUrl = new URL(site('BERLINA_PUBLIC_URL', 'https://berlina.example.com')).origin;
+const issuer = site('BERLINA_OIDC_ISSUER', 'https://auth.example.com').replace(/\/+$/, '');
 
 export const config = {
   port: Number(process.env.BERLINA_PORT ?? 8400),

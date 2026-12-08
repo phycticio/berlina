@@ -16,8 +16,8 @@ const DAY = 24 * HOUR;
 
 before(async () => {
   useDb(openDb(':memory:'));
-  await createUser({ username: 'javo', displayName: 'Javo', email: 'j@example.com', groups: ['admins'], password: 'a good long password' });
-  await createUser({ username: 'mariana', displayName: 'Mariana', email: 'm@example.com', groups: ['family'], password: 'a good long password' });
+  await createUser({ username: 'bob', displayName: 'Bob', email: 'j@example.com', groups: ['admins'], password: 'a good long password' });
+  await createUser({ username: 'cleo', displayName: 'Cleo', email: 'm@example.com', groups: ['family'], password: 'a good long password' });
   app = await buildServer();
 });
 
@@ -32,7 +32,7 @@ function age(token: string, idle: number) {
 }
 
 test('a session lasts until it goes unused for 90 days', () => {
-  const t = createSession('mariana', ['pwd'], '1.1.1.1', 'test');
+  const t = createSession('cleo', ['pwd'], '1.1.1.1', 'test');
   age(t, 3 * HOUR);
   assert.ok(loadSession(t), 'still open after 3 idle hours (the old limit was 2)');
   age(t, 30 * DAY);
@@ -43,22 +43,22 @@ test('a session lasts until it goes unused for 90 days', () => {
 });
 
 test('disabling someone still ends their long sessions at once', async () => {
-  await createUser({ username: 'rafa', displayName: 'Rafa', email: 'r@example.com', groups: ['family'], password: 'a good long password' });
-  const t = createSession('rafa', ['pwd'], '1.1.1.1', 'test');
-  await updateUser('rafa', { disabled: true });
+  await createUser({ username: 'dora', displayName: 'Dora', email: 'r@example.com', groups: ['family'], password: 'a good long password' });
+  const t = createSession('dora', ['pwd'], '1.1.1.1', 'test');
+  await updateUser('dora', { disabled: true });
   assert.equal(loadSession(t), undefined);
 });
 
 test('the sign-in time comes from the login service and never lies in the future', () => {
   const long = Date.now() - 20 * DAY;
-  assert.equal(loadSession(createSession('mariana', ['pwd'], '1.1.1.1', 'test', long))!.authAt, long);
-  assert.ok(loadSession(createSession('mariana', ['pwd'], '1.1.1.1', 'test', Date.now() + DAY))!.authAt <= Date.now());
+  assert.equal(loadSession(createSession('cleo', ['pwd'], '1.1.1.1', 'test', long))!.authAt, long);
+  assert.ok(loadSession(createSession('cleo', ['pwd'], '1.1.1.1', 'test', Date.now() + DAY))!.authAt <= Date.now());
 });
 
 test('people see and end their own sessions, never someone else’s', async () => {
-  const mine = createSession('mariana', ['pwd'], '1.1.1.1', 'iPhone Safari');
-  const other = createSession('mariana', ['pwd'], '2.2.2.2', 'Mac Chrome');
-  const javo = createSession('javo', ['pwd', 'otp'], '3.3.3.3', 'test');
+  const mine = createSession('cleo', ['pwd'], '1.1.1.1', 'iPhone Safari');
+  const other = createSession('cleo', ['pwd'], '2.2.2.2', 'Mac Chrome');
+  const bob = createSession('bob', ['pwd', 'otp'], '3.3.3.3', 'test');
   const res = await app.inject({ method: 'GET', url: '/api/me/sessions', headers: as(mine) });
   const list = res.json().sessions as { id: string; current: boolean; userAgent: string }[];
   assert.ok(list.some((s) => s.current && s.userAgent === 'iPhone Safari'));
@@ -66,9 +66,9 @@ test('people see and end their own sessions, never someone else’s', async () =
   assert.equal(otherId.length, 16);
 
   // Someone else's id does nothing.
-  const javoId = loadSession(javo)!.sessionId.slice(0, 16);
+  const javoId = loadSession(bob)!.sessionId.slice(0, 16);
   assert.equal((await app.inject({ method: 'DELETE', url: `/api/me/sessions/${javoId}`, headers: as(mine) })).statusCode, 404);
-  assert.ok(loadSession(javo));
+  assert.ok(loadSession(bob));
   // The current one is ended with Log out, not here.
   const mineId = loadSession(mine)!.sessionId.slice(0, 16);
   assert.equal((await app.inject({ method: 'DELETE', url: `/api/me/sessions/${mineId}`, headers: as(mine) })).statusCode, 400);
@@ -77,21 +77,21 @@ test('people see and end their own sessions, never someone else’s', async () =
   assert.equal(loadSession(other), undefined);
   assert.ok(loadSession(mine));
 
-  const third = createSession('mariana', ['pwd'], '4.4.4.4', 'iPad');
+  const third = createSession('cleo', ['pwd'], '4.4.4.4', 'iPad');
   const ended = await app.inject({ method: 'POST', url: '/api/me/sessions/end-others', headers: as(mine) });
   assert.ok(ended.json().ended >= 1);
   assert.equal(loadSession(third), undefined);
   assert.ok(loadSession(mine));
-  assert.ok(loadSession(javo));
+  assert.ok(loadSession(bob));
 
-  assert.equal(endOwnSession('mariana', 'not-an-id'), false);
+  assert.equal(endOwnSession('cleo', 'not-an-id'), false);
   assert.equal(endOtherSessions('nobody', 'x'), 0);
   assert.deepEqual(listSessions('nobody', 'x'), []);
 });
 
 test('admins confirm who they are before risky changes once their sign-in is over 12 hours old', async () => {
-  const stale = createSession('javo', ['pwd', 'otp'], '1.1.1.1', 'test', Date.now() - 13 * HOUR);
-  const fresh = createSession('javo', ['pwd', 'otp'], '1.1.1.1', 'test', Date.now() - HOUR);
+  const stale = createSession('bob', ['pwd', 'otp'], '1.1.1.1', 'test', Date.now() - 13 * HOUR);
+  const fresh = createSession('bob', ['pwd', 'otp'], '1.1.1.1', 'test', Date.now() - HOUR);
   const body = { username: 'newperson', displayName: 'New', email: 'n@example.com', groups: ['family'], password: 'a good long password' };
 
   // Looking is fine.
@@ -122,14 +122,14 @@ test('admins confirm who they are before risky changes once their sign-in is ove
 });
 
 test('family members are never asked to confirm again', async () => {
-  const old = createSession('mariana', ['pwd'], '1.1.1.1', 'test', Date.now() - 60 * DAY);
+  const old = createSession('cleo', ['pwd'], '1.1.1.1', 'test', Date.now() - 60 * DAY);
   const res = await app.inject({ method: 'POST', url: '/api/me/sessions/end-others', headers: as(old) });
   assert.equal(res.statusCode, 200);
   assert.notEqual(res.json().reauth, true);
 });
 
 test('/auth/login with a session goes straight back, unless it is a confirmation', async () => {
-  const t = createSession('mariana', ['pwd'], '1.1.1.1', 'test');
+  const t = createSession('cleo', ['pwd'], '1.1.1.1', 'test');
   const back = await app.inject({ method: 'GET', url: '/auth/login?next=/files', headers: as(t) });
   assert.equal(back.statusCode, 302);
   assert.equal(back.headers.location, '/files');
@@ -139,7 +139,7 @@ test('/auth/login with a session goes straight back, unless it is a confirmation
 });
 
 test('loading the web app sends the session cookie again with the long lifetime', async () => {
-  const t = createSession('mariana', ['pwd'], '1.1.1.1', 'test');
+  const t = createSession('cleo', ['pwd'], '1.1.1.1', 'test');
   const res = await app.inject({ method: 'GET', url: '/api/me', headers: as(t) });
   const cookie = String(res.headers['set-cookie']);
   assert.match(cookie, new RegExp(`${SESSION_COOKIE}=${t}`));

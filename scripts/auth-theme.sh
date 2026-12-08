@@ -1,5 +1,5 @@
 #!/bin/bash
-# Berlina's look on Authelia's sign-in pages (auth.mody.es, auth.mody.cloud, auth.phycticio.com).
+# Berlina's look on Authelia's sign-in pages (each site.sign_in url in berlina.yaml), with proxy.type npm.
 # Authelia has no colour settings, so NPM does it: on each auth host it
 #   - adds <link rel="stylesheet" href="/berlina-theme/theme.css"> and <script src="/berlina-theme/theme.js"> before
 #     </head> of Authelia's HTML (sub_filter), and
@@ -12,12 +12,12 @@
 #   bash <project_dir>/scripts/auth-theme.sh --undo   Authelia's own look again
 set -euo pipefail
 . "$(dirname "$0")/lib/config.sh"
-config_need BERLINA_SECRETS
+config_need BERLINA_SECRETS BERLINA_URL BERLINA_SIGN_IN_URLS
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 
 NPM_URL="${NPM_URL:-http://127.0.0.1:81}"
 CREDS="$BERLINA_SECRETS/npm/credentials.json"
-DOMAINS=(auth.mody.es auth.mody.cloud auth.phycticio.com)
+read -ra DOMAINS <<<"${BERLINA_SIGN_IN_URLS//https:\/\//}"
 BEGIN='# >>> berlina-theme (scripts/auth-theme.sh)'
 END='# <<< berlina-theme'
 WORK="$(mktemp -d)"
@@ -32,7 +32,7 @@ BLOCK="$BEGIN
 location ~ ^/berlina-theme/(theme\.css|theme\.js|logo\.svg|fonts/[a-z-]+\.woff2)\$ {
     rewrite ^/berlina-theme/(.*)\$ /auth-theme/\$1 break;
     proxy_pass http://host.docker.internal:8400;
-    proxy_set_header Host berlina.mody.es;
+    proxy_set_header Host ${BERLINA_URL#https://};
 }
 sub_filter '</head>' '<link rel=\"stylesheet\" href=\"/berlina-theme/theme.css?v=$V\"><script src=\"/berlina-theme/theme.js?v=$V\" defer></script></head>';
 sub_filter_once on;

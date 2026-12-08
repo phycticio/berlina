@@ -14,7 +14,7 @@ export function Home({ me }: { me: Me }) {
   return (
     <>
       <h1>Hi, {me.displayName.split(' ')[0]}</h1>
-      <p className="muted lead">Your home apps. The ones marked “own login” move to Berlina's single sign-on one by one.</p>
+      <p className="muted lead">Your apps. The ones marked “own login” ask for their own password after Berlina's.</p>
       {error && <p className="error">{error}</p>}
       {!apps && !error && <p className="muted">Loading…</p>}
       <ul className="app-grid">

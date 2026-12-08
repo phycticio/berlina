@@ -9,6 +9,7 @@ export PATH="/Applications/Docker.app/Contents/Resources/bin:/opt/homebrew/bin:/
 AUTHELIA_IMAGE=authelia/authelia:4.39.20
 BASE="$BERLINA_SECRETS"
 A="$BASE/authelia"; P="$BASE/app"
+docker image inspect "$AUTHELIA_IMAGE" >/dev/null 2>&1 || docker pull -q "$AUTHELIA_IMAGE" >/dev/null
 umask 077
 mkdir -p "$A" "$P"
 chmod 700 "$BASE" "$A" "$P"
@@ -45,23 +46,35 @@ client_secret() { # NAME DIR-FOR-THE-PLAIN-SECRET
 }
 client_secret berlina "$P"
 
-# Charlie (LibreChat): its client secret and the session secret LibreChat's OpenID login needs.
-C="$BASE/charlie"
-mkdir -p "$C"; chmod 700 "$C"
-client_secret charlie "$C"
-make "$C/openid-session.secret" 64
-chmod 600 "$C"/*
-
-# Immich: its client secret (scripts/sso-immich.sh puts it into Immich's settings).
-I="$BASE/immich"
-mkdir -p "$I"; chmod 700 "$I"
-client_secret immich "$I"
-chmod 600 "$I"/*
-
-# Jellyfin: its client secret (scripts/sso-jellyfin.sh puts it into the SSO plugin's settings).
-JF="$BASE/jellyfin"
-mkdir -p "$JF"; chmod 700 "$JF"
-client_secret jellyfin "$JF"
-chmod 600 "$JF"/*
+# Every other OIDC client in berlina.yaml (sso.oidc_clients, listed in BERLINA_OIDC_CLIENTS): the plain secret in
+# <secrets>/<client>/ for the script that sets the app up, the digest beside Authelia's other secrets.
+for c in ${BERLINA_OIDC_CLIENTS:-}; do
+  mkdir -p "$BASE/$c"; chmod 700 "$BASE/$c"
+  client_secret "$c" "$BASE/$c"
+  # Charlie (LibreChat) also needs a session secret for its OpenID login.
+  if [ "$c" = charlie ]; then make "$BASE/$c/openid-session.secret" 64; fi
+  chmod 600 "$BASE/$c"/*
+done
 
 chmod 600 "$A"/* "$P"/*
+# Caddy with proxy.tls internal: Berlina's own certificate authority. Caddy signs each site's certificate with
+# it; the app trusts root.crt (public), and people install it on their devices for a private network.
+if [ "${BERLINA_PROXY:-}" = caddy ] && [ "${BERLINA_PROXY_TLS:-}" = internal ]; then
+  CA="$BASE/caddy"
+  mkdir -p "$CA"; chmod 711 "$CA"
+  if [ -s "$CA/root.key" ] && [ -s "$CA/root.crt" ]; then echo "keep   $CA/root.crt"; else
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+      -subj "/CN=Berlina local CA $(hostname -s)" \
+      -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign \
+      -keyout "$CA/root.key" -out "$CA/root.crt" 2>/dev/null
+    echo "create $CA/root.crt"
+  fi
+  chmod 600 "$CA/root.key"; chmod 644 "$CA/root.crt"
+fi
+
+# On Linux the app and Authelia run as uid 1000 and read these through read-only mounts; on a Mac, Colima's
+# file sharing maps the owner instead.
+if [ "${BERLINA_PLATFORM:-}" = linux ] && [ "$(id -u)" = 0 ]; then
+  chown -R 1000:1000 "$A" "$P"
+  chmod 711 "$BASE"
+fi

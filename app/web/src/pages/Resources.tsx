@@ -185,7 +185,7 @@ export function Resources() {
       <div className="title-row">
         <h1>Resources</h1>
       </div>
-      <p className="muted lead">The Colima VM that runs every container: how busy it is, and who uses it.</p>
+      <p className="muted lead">The machine that runs every container (on a Mac, the Colima VM): how busy it is, and who uses it.</p>
       <div className="toolbar">
         <RangePicker value={range} onChange={setRange} />
         <span className="muted small">{data ? (data.res === 10 ? 'every 10 s' : data.res === 60 ? '1-minute averages' : '15-minute averages') : ''}</span>
