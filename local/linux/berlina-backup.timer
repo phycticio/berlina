@@ -1,0 +1,11 @@
+# Berlina: runs berlina-backup.service every day at backup.time (scripts/install-host-jobs.sh fills it in).
+[Unit]
+Description=Berlina backup every day
+
+[Timer]
+OnCalendar=*-*-* __BACKUP_TIME__:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

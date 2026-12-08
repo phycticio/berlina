@@ -104,6 +104,15 @@ sso:
       grant_types: [authorization_code]
       token_endpoint_auth_method: client_secret_post
 
+# Encrypted backups (optional; `berlina install` always sets them up): sudo berlina backup, a systemd timer every day,
+# restore with sudo berlina restore, or on a new server: install.sh --restore. RECOVERY-KIT.txt has the password.
+# backup:
+#   repository: /mnt/backup/berlina   # a folder, best on another disk; or s3:https://host/bucket/path
+#                                     # (keys in <control_dir>/secrets/backup/s3.env: AWS_ACCESS_KEY_ID=…, AWS_SECRET_ACCESS_KEY=…)
+#   time: "03:30"
+#   keep: { daily: 7, weekly: 4, monthly: 12 }
+#   drives: [media]                   # these drives' files too, each in its own snapshot
+
 # Music app passwords (optional): lets people make a password for Subsonic apps, through Navidrome's API.
 # music:
 #   url: http://host.docker.internal:4533

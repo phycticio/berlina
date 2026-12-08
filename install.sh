@@ -54,12 +54,12 @@ tar -xzf "$WORK/$TARBALL" -C "$WORK/new" --no-same-owner
 [ -x "$WORK/new/bin/berlina" ] || die "the release has no bin/berlina"
 
 # Swap the code in one step; settings (/etc/berlina) and data (/var/lib/berlina, Docker volumes) stay.
-rm -rf "$TARGET.new" "$TARGET.old"
+# The release that was here stays in $TARGET.prev, so `berlina update` can go back to it.
+rm -rf "$TARGET.new"
 mv "$WORK/new" "$TARGET.new"
 chown -R root:root "$TARGET.new"
-if [ -d "$TARGET" ]; then mv "$TARGET" "$TARGET.old"; fi
+if [ -d "$TARGET" ]; then rm -rf "$TARGET.prev"; mv "$TARGET" "$TARGET.prev"; fi
 mv "$TARGET.new" "$TARGET"
-rm -rf "$TARGET.old"
 ln -sf "$TARGET/bin/berlina" /usr/local/bin/berlina
 say "Installed in $TARGET"
 

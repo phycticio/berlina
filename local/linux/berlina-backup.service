@@ -1,0 +1,12 @@
+# Berlina: the daily encrypted backup (bin/berlina backup: settings, secrets, data, and backup.drives). Installed
+# by scripts/install-host-jobs.sh when berlina.yaml has backup.repository. A failure shows on the Server page.
+[Unit]
+Description=Berlina backup
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/berlina backup
+Nice=10
+IOSchedulingClass=idle

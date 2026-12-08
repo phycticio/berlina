@@ -3,9 +3,16 @@
 # /opt/berlina and runs `berlina install`; running it again repairs and changes nothing that is already right.
 #
 #   sudo berlina install [--answers FILE] [--image-tar FILE] [--lang es|en] [--skip-dns-check]
+#                        [--restore REPO --restore-password-file FILE [--restore-env-file S3ENV]]   (a new server from a backup)
 #   sudo berlina status
-#   sudo berlina code        the latest one-time code Authelia sent (to set up a passkey or an app without email)
-#   sudo berlina preflight   only the checks, changes nothing
+#   sudo berlina code            the latest one-time code Authelia sent (to set up a passkey or an app without email)
+#   sudo berlina backup          an encrypted copy now (a timer does it daily)
+#   sudo berlina restore [--snapshot ID] [--with-settings] [--yes]      Berlina's data back from a copy
+#   sudo berlina restore-drive ID PATH                                  a drive's files from its latest copy
+#   sudo berlina update [--version X]   the new release, with a copy first and a rollback if it doesn't start
+#   sudo berlina doctor          every check, changes nothing
+#   sudo berlina support-bundle  a report to send for help (no secrets)
+#   sudo berlina uninstall [--purge [--purge-backups]] [--yes]
 #
 # Where things are:
 #   /opt/berlina                 this release's code and the files generated from the settings
@@ -25,6 +32,7 @@ ANSWERS=""
 IMAGE_TAR=""
 SKIP_DNS=0
 TTY=/dev/tty
+R_REPO=""; R_PW=""; R_ENV=""; RESTORED_DIR=""
 
 # ---------------------------------------------------------------- output (Spanish or English)
 
@@ -123,7 +131,9 @@ preflight() {
   else
     ok "$(t 'Docker no está instalado: se instalará desde los paquetes de Ubuntu' "Docker isn't installed: it will be installed from Ubuntu's packages")"
   fi
-  [ $problems = 0 ] || die "$(t "$problems problema(s): arréglalos y vuelve a ejecutar sudo berlina install" "$problems problem(s): fix them and run sudo berlina install again")"
+  [ $problems = 0 ] && return 0
+  [ -n "${DOCTOR:-}" ] && return 1
+  die "$(t "$problems problema(s): arréglalos y vuelve a ejecutar sudo berlina install" "$problems problem(s): fix them and run sudo berlina install again")"
 }
 
 # ---------------------------------------------------------------- docker
@@ -163,6 +173,7 @@ wizard() {
     EXPOSURE=$(answer EXPOSURE); ACME_EMAIL=$(answer ACME_EMAIL); TZ_NAME=$(answer TIMEZONE)
     ADMIN_USER=$(answer ADMIN_USER); ADMIN_NAME=$(answer ADMIN_NAME); ADMIN_EMAIL=$(answer ADMIN_EMAIL)
     DRIVES=$(answer DRIVES)
+    BACKUP_REPO=$(answer BACKUP_REPO); BACKUP_DRIVES=$(answer BACKUP_DRIVES)
     SMTP_HOST=$(answer SMTP_HOST); SMTP_PORT=$(answer SMTP_PORT); SMTP_FROM=$(answer SMTP_FROM); SMTP_USER=$(answer SMTP_USER)
     if [ -n "$(answer ADMIN_PASSWORD_FILE)" ]; then ADMIN_PASSWORD=$(<"$(answer ADMIN_PASSWORD_FILE)"); fi
     if [ -n "$(answer SMTP_PASSWORD_FILE)" ]; then SMTP_PASSWORD=$(<"$(answer SMTP_PASSWORD_FILE)"); fi
@@ -198,6 +209,13 @@ wizard() {
       [[ $id =~ ^[a-z] ]] || id="drive-$id"
       DRIVES="${DRIVES:+$DRIVES;}$id|$n|$p|$w"
     done
+    echo >"$TTY"
+    t 'Copias de seguridad cifradas, cada noche. Mejor en otro disco (o un S3 después, en los ajustes).' 'Encrypted backups, every night. Best on another disk (or S3 later, in the settings).' >"$TTY"; echo >"$TTY"
+    ask BACKUP_REPO "$(t 'Carpeta de las copias' 'Backup folder')" "$CONTROL/backups/restic"
+    BACKUP_DRIVES=""
+    if [ -n "$DRIVES" ] && yes_no "$(t '¿Copiar también los archivos de los discos?' "Copy the drives' files too?")" y; then
+      local d; IFS=';' read -ra ds <<<"$DRIVES"; for d in "${ds[@]}"; do BACKUP_DRIVES="${BACKUP_DRIVES:+$BACKUP_DRIVES,}${d%%|*}"; done
+    fi
     SMTP_HOST=""
     echo >"$TTY"
     if yes_no "$(t '¿Configurar un servidor de correo (SMTP) para los avisos y los enlaces compartidos?' 'Set up a mail server (SMTP) for notices and share links?')" n; then
@@ -221,6 +239,8 @@ wizard() {
   [[ $ADMIN_USER =~ ^[a-z][a-z0-9._-]{1,31}$ ]] || die "$(t 'El usuario va en minúsculas: letras, números, . _ o -' 'A username is lowercase letters, digits, . _ or -')"
   [ -n "$ADMIN_NAME" ] || die "$(t 'Falta el nombre' 'The name is missing')"
   valid_email "$ADMIN_EMAIL" || die "$(t "Email no válido: $ADMIN_EMAIL" "Not a valid email: $ADMIN_EMAIL")"
+  BACKUP_REPO=${BACKUP_REPO:-$CONTROL/backups/restic}
+  [[ $BACKUP_REPO == /* || $BACKUP_REPO == s3:https://* ]] || die "$(t 'BACKUP_REPO: una carpeta absoluta o s3:https://…' 'BACKUP_REPO: an absolute folder or s3:https://…')"
   [ -z "${SMTP_HOST:-}" ] || valid_email "${SMTP_FROM:-}" || die "$(t 'Remitente SMTP no válido' 'Not a valid SMTP sender')"
 }
 
@@ -271,6 +291,11 @@ write_settings() {
     echo "  dir: $CONTROL/previews"
     echo "  max_bytes: 21474836480   # 20 GB"
     echo "launcher: []"
+    echo "backup:"
+    echo "  repository: $(yaml_str "$BACKUP_REPO")"
+    echo "  time: \"03:30\""
+    echo "  keep: { daily: 7, weekly: 4, monthly: 12 }"
+    echo "  drives: [${BACKUP_DRIVES//,/, }]"
   } >"$SETTINGS.tmp"
   chmod 600 "$SETTINGS.tmp"; mv "$SETTINGS.tmp" "$SETTINGS"
   ok "$SETTINGS"
@@ -364,6 +389,10 @@ start() {
   # Authelia runs as uid 1000: its volumes must belong to it.
   local v img; img=$(sed -n 's/^ *image: \(authelia\/authelia:.*\)$/\1/p' "$CODE/compose.yaml" | head -1)
   for v in authelia_data authelia_notify; do docker run --rm --user 0 --network none --entrypoint chown -v "berlina_$v:/d" "$img" 1000:1000 /d; done
+  if [ -n "$RESTORED_DIR" ]; then
+    restore_volumes_from "$RESTORED_DIR"
+    rm -rf "$CONTROL/restore-staging"; RESTORED_DIR=""
+  fi
   compose up -d app 2>&1 | grep -v '^ *Container .* \(Running\|Waiting\|Healthy\)$' | sed 's/^/  /' || true
   wait_healthy berlina_app 120
   # Authelia won't start before its users file has someone in it.
@@ -389,6 +418,13 @@ check_dns() {
   done
 }
 
+first_backup() { # right after the first install, so the recovery kit has something to recover
+  load_config_env
+  [ -n "${BACKUP_REPO:-}" ] || return 0
+  if [ -f "$CONTROL/status/backup.json" ]; then recovery_kit; return 0; fi
+  cmd_backup || warn "$(t 'La primera copia falló: sudo berlina backup para reintentarlo' 'The first backup failed: sudo berlina backup to try again')"
+}
+
 report() {
   local f="$CONTROL/INSTALL-REPORT.txt" ca="$CONTROL/secrets/caddy/root.crt"
   local url; url=$(sed -n 's/^BERLINA_URL=//p' "$CODE/.config.env" | tr -d "'")
@@ -406,6 +442,11 @@ report() {
       echo
       t "3. Red privada: instala la autoridad de Berlina en cada equipo para que el navegador confíe ($ca)." "3. Private network: install Berlina's authority on each device so browsers trust it ($ca)."; echo
     fi
+    if [ -f "$CONTROL/RECOVERY-KIT.txt" ]; then
+      echo
+      t "IMPORTANTE: guarda una copia de $CONTROL/RECOVERY-KIT.txt fuera de este servidor (gestor de contraseñas o impresa)." "IMPORTANT: keep a copy of $CONTROL/RECOVERY-KIT.txt away from this server (a password manager, or printed)."; echo
+      t '  Sin su contraseña las copias no sirven.' '  Without its password the backups are useless.'; echo
+    fi
     echo
     echo "$(t 'Ajustes' 'Settings'): $SETTINGS   ·   $(t 'Secretos' 'Secrets'): $CONTROL/secrets   ·   Log: $LOG"
   } >"$f"
@@ -421,6 +462,7 @@ save_answers() { # what the wizard asked, without passwords, so a re-run or a co
     echo "ACME_EMAIL=${ACME_EMAIL:-}"; echo "TIMEZONE=$TZ_NAME"
     echo "ADMIN_USER=$ADMIN_USER"; echo "ADMIN_NAME=$ADMIN_NAME"; echo "ADMIN_EMAIL=$ADMIN_EMAIL"
     echo "DRIVES=${DRIVES:-}"
+    echo "BACKUP_REPO=${BACKUP_REPO:-}"; echo "BACKUP_DRIVES=${BACKUP_DRIVES:-}"
     echo "SMTP_HOST=${SMTP_HOST:-}"; echo "SMTP_PORT=${SMTP_PORT:-}"; echo "SMTP_FROM=${SMTP_FROM:-}"; echo "SMTP_USER=${SMTP_USER:-}"
   } >"$ETC/answers.env"
   chmod 600 "$ETC/answers.env"
@@ -436,9 +478,13 @@ cmd_install() {
       --image-tar) IMAGE_TAR=$(readlink -f "$2"); shift 2 ;;
       --lang) UI_LANG=$2; shift 2 ;;
       --skip-dns-check) SKIP_DNS=1; shift ;;
+      --restore) R_REPO=$2; shift 2 ;;
+      --restore-password-file) R_PW=$(readlink -f "$2"); shift 2 ;;
+      --restore-env-file) R_ENV=$(readlink -f "$2"); shift 2 ;;
       *) die "$(t 'Opción desconocida' 'Unknown option'): $1" ;;
     esac
   done
+  [ -z "$R_REPO" ] || [ -s "$R_PW" ] || die "$(t '--restore necesita --restore-password-file' '--restore needs --restore-password-file')"
   mkdir -p "$CONTROL/logs"; chmod 755 "$CONTROL"
   LOG="$CONTROL/logs/install-$(date +%Y%m%d-%H%M%S).log"
   exec > >(tee -a "$LOG") 2>&1
@@ -446,11 +492,12 @@ cmd_install() {
   printf '%sBerlina%s %s\n' "$B" "$N" "$(sed -n 's/^BERLINA_VERSION=//p' "$RELEASE_ENV" 2>/dev/null)"
   [ -n "$ANSWERS" ] && load_answers
   if [ ! -r "$TTY" ] || ! (: <"$TTY") 2>/dev/null; then
-    [ -n "$ANSWERS" ] || [ -f "$SETTINGS" ] || die "$(t 'Sin terminal: usa --answers FILE' 'No terminal: use --answers FILE')"
+    [ -n "$ANSWERS" ] || [ -f "$SETTINGS" ] || [ -n "$R_REPO" ] || die "$(t 'Sin terminal: usa --answers FILE' 'No terminal: use --answers FILE')"
     TTY=/dev/null
   fi
   preflight
   install_docker
+  [ -n "$R_REPO" ] && restore_for_install
   if [ -f "$SETTINGS" ] && [ -z "$ANSWERS" ]; then
     step "$(t 'Configuración' 'Settings')"
     ok "$(t 'Se usa la existente' 'Using the existing one'): $SETTINGS"
@@ -467,14 +514,20 @@ cmd_install() {
   secrets
   host_jobs
   start
+  first_backup
   report
   echo "  $(t 'Tiempo' 'Time'): $(((SECONDS - started) / 60)) min $(((SECONDS - started) % 60)) s"
 }
 
 cmd_status() {
   need_root status
+  load_config_env
+  printf '%sBerlina%s %s · %s\n\n' "$B" "$N" "$(version)" "${BERLINA_URL:-}"
   compose ps --format 'table {{.Name}}\t{{.Status}}'
-  [ -f "$CONTROL/INSTALL-REPORT.txt" ] && { echo; head -3 "$CONTROL/INSTALL-REPORT.txt"; }
+  echo
+  local last; last=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("last_ok",""))' "$CONTROL/status/backup.json" 2>/dev/null || true)
+  echo "$(t 'Última copia' 'Last backup'): ${last:-$(t 'ninguna' 'none')}  ·  $(t 'repositorio' 'repository'): ${BACKUP_REPO:-$(t 'sin configurar' 'not set up')}"
+  systemctl list-timers 'berlina-*' --no-pager 2>/dev/null | sed -n '1,3p'
 }
 
 cmd_code() {
@@ -486,10 +539,20 @@ cmd_code() {
   printf '%s\n' "$msg" | grep -oE '\b[A-Z0-9]{8}\b' | tail -1 | sed "s/^/$(t 'Código' 'Code'): /"
 }
 
+# shellcheck source=../scripts/lib/lifecycle.sh
+. "$CODE/scripts/lib/lifecycle.sh"
+
 case "${1:-}" in
   install) shift; cmd_install "$@" ;;
   status) cmd_status ;;
   code) cmd_code ;;
   preflight) need_root preflight; preflight ;;
-  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  backup) cmd_backup ;;
+  restore) shift; cmd_restore "$@" ;;
+  restore-drive) shift; cmd_restore_drive "$@" ;;
+  update) shift; cmd_update "$@" ;;
+  doctor) cmd_doctor ;;
+  support-bundle) cmd_support_bundle ;;
+  uninstall) shift; cmd_uninstall "$@" ;;
+  *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
