@@ -53,7 +53,7 @@ jobs:
       - name: Install with one command
         run: curl -fsSL file:///tmp/rel/install.sh | sudo BERLINA_RELEASE_URL=file:///tmp/rel sh -s -- --answers /root/answers.env
 
-      - name: Run it again: nothing may change
+      - name: "Run it again: nothing may change"
         run: |
           snap() { sudo docker ps -a --format '{{.Names}} {{.ID}}' | sort; sudo sha256sum /opt/berlina/compose.override.yaml /opt/berlina/authelia/generated/configuration.yml /etc/berlina/berlina.yaml; sudo find /var/lib/berlina/secrets -type f -exec sha256sum {} + | sort; }
           snap >/tmp/before
