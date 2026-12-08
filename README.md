@@ -253,6 +253,16 @@ A **share link** is a virtual folder: it holds references to files and folders (
 - Every change is in the activity log (`file.*`, `sharing.update`): uploads, edits, new folders, renames, moves, copies, trash, restores and deletes. Downloads are logged too (not previews or video seeking).
 - `.berlina-trash` and `.berlina-uploads` hold empty `.ignore` and `.ndignore` files (Jellyfin and Navidrome skip such folders) and are in `exclude_root` of Charlie's Elements scanner (`<apps.charlie_control>/elements/config.json`, backup `config.json.before-berlina-files`). Charlie's scanner holds a scan that would delete more than 2% (at least 1,000 files) until it is run with `--allow-mass-delete`, so trashing a very large Elements folder can need that.
 
+## Bookmarks (everyone)
+
+The **Bookmarks** page (`/bookmarks`, `server/bookmarks.ts`, `server/pageInfo.ts`) keeps each person's links, shown as cards like the Apps page.
+
+- **Add bookmark** opens a form with URL, Title, Description and *Share with everyone in Berlina*. Once a URL is pasted, Berlina reads the page and fills an empty title and description (from `<title>` and the SEO `description` meta, with `og:`/`twitter:` as fallbacks). Whatever the person types wins. An empty title on save becomes the page title, or else the host name.
+- **Who sees what:** a bookmark is private to its owner unless shared. Shared ones appear for everyone under *Shared by others*, with the owner's name. The owner edits or deletes their own (⋯ on the card). Admins can also change or delete shared ones, but never see anyone's private bookmarks. Up to 500 per person. Changes go to the activity log (`bookmark.create`, `bookmark.update`, `bookmark.delete`).
+- **Favicon:** the server fetches the page's icons (best size first, then `/favicon.ico`). It turns the first readable one (PNG, JPEG, GIF, WebP, SVG or ICO) into a 64×64 PNG, stored in SQLite (`bookmarks.icon`) and served from `/api/bookmarks/<id>/icon`. No site's SVG or HTML reaches the browser, and the CSP stays `img-src 'self'`. No icon means a letter tile. A changed URL fetches a new icon.
+- **Public sites only:** any signed-in person can make Berlina fetch a URL, so the fetch refuses loopback, LAN, Docker, link-local and other special addresses. It checks the address actually connected to (a DNS lookup hook, so DNS rebinding can't swap it) and checks again on every redirect. It also refuses `localhost`, `*.local`, `*.internal` and single-label names. LAN bookmarks (router, `home.local`) can still be saved, with a typed description and a letter tile. Limits: 8 s, 5 redirects, 1 MB of HTML, 512 KB per icon, 30 lookups a minute per person. The modal's lookup and the save share a 10-minute cache.
+- Our own SSO-protected sites (`*.mody.cloud` behind forward-auth) are fetched without a session, so they may come back with the Authelia login title. Type a title for those.
+
 ## Single sign-on: apps (step 5)
 
 ### Charlie (charlie.mody.cloud), switched on 2026-11-26

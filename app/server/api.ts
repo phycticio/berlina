@@ -3,6 +3,7 @@ import { appsFor } from './apps.ts';
 import { audit, listAudit } from './audit.ts';
 import { config } from './config.ts';
 import { registerAccessApi } from './accessApi.ts';
+import { registerBookmarksApi } from './bookmarksApi.ts';
 import { registerDockerApi } from './dockerApi.ts';
 import { registerFilesApi } from './filesApi.ts';
 import { registerSharesApi } from './sharesApi.ts';
@@ -72,6 +73,7 @@ export function registerApi(app: FastifyInstance): void {
 
       registerFilesApi(api);
       registerSharesApi(api);
+      registerBookmarksApi(api);
 
       api.post('/me/password', async (req, reply) => {
         const body = (req.body ?? {}) as Body;

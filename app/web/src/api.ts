@@ -29,6 +29,21 @@ export interface HomeApp {
   sameTab?: boolean;
 }
 
+export interface Bookmark {
+  id: string;
+  title: string;
+  url: string;
+  description: string;
+  owner: string;
+  ownerName: string;
+  shared: boolean;
+  /** Null when the site had no icon Berlina could read: the card shows a letter. */
+  iconVersion: number | null;
+  canEdit: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface User {
   username: string;
   displayName: string;
