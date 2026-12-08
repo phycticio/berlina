@@ -15,8 +15,8 @@ let cookie = '';
 
 before(async () => {
   useDb(openDb(':memory:'));
-  await createUser({ username: 'javo', displayName: 'Javo', email: 'j@example.com', groups: ['admins'], password: 'a good long password' });
-  cookie = `${SESSION_COOKIE}=${createSession('javo', ['pwd', 'otp'], '127.0.0.1', 'test')}`;
+  await createUser({ username: 'bob', displayName: 'Bob', email: 'j@example.com', groups: ['admins'], password: 'a good long password' });
+  cookie = `${SESSION_COOKIE}=${createSession('bob', ['pwd', 'otp'], '127.0.0.1', 'test')}`;
   app = await buildServer();
 });
 

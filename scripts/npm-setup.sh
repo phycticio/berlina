@@ -1,21 +1,22 @@
 #!/bin/bash
-# Creates or updates the Nginx Proxy Manager hosts for Berlina. Running it again updates them.
-#   berlina.mody.es    -> host.docker.internal:8400  (Berlina)        } wildcard certificate *.mody.es
-#   auth.mody.es       -> host.docker.internal:9091  (Authelia)       } (#11, renewed by NPM via Cloudflare DNS)
-#   auth.mody.cloud    -> host.docker.internal:9091  (wildcard certificate *.mody.cloud, #30)
-#   auth.phycticio.com -> host.docker.internal:9091  (Let's Encrypt, HTTP challenge)
+# Creates or updates the Nginx Proxy Manager hosts for Berlina (proxy.type npm in berlina.yaml). Running it
+# again updates them.
+#   site.url             -> host.docker.internal:8400  (Berlina)
+#   each site.sign_in url -> host.docker.internal:9091  (Authelia)
+# Certificates: a wildcard certificate NPM already has for the parent domain (the one that lasts longest), else
+# one for exactly that host, else a new Let's Encrypt certificate through the HTTP challenge.
 #
 # Run on the server:  bash <project_dir>/scripts/npm-setup.sh
 # The NPM login comes from <control_dir>/secrets/npm/credentials.json ({"email","password"})
 # when that file exists; otherwise it is asked for in the terminal.
 set -euo pipefail
 . "$(dirname "$0")/lib/config.sh"
-config_need BERLINA_SECRETS
+config_need BERLINA_SECRETS BERLINA_URL BERLINA_SIGN_IN_URLS
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 
 NPM_URL="${NPM_URL:-http://127.0.0.1:81}"
-WILDCARD_MODY_CLOUD=30
-WILDCARD_MODY_ES=11
+BERLINA_HOST=${BERLINA_URL#https://}
+read -ra AUTH_HOSTS <<<"${BERLINA_SIGN_IN_URLS//https:\/\//}"
 CREDS="$BERLINA_SECRETS/npm/credentials.json"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -55,28 +56,27 @@ AUTH=(-H "Authorization: Bearer $TOKEN")
 echo "[npm] Logged in"
 
 # --- certificates
-cert_for() { # DOMAIN -> id of a certificate that lists exactly this domain, or empty
-  api GET /nginx/certificates "${AUTH[@]}" | jq -r --arg d "$1" '[.[] | select(.domain_names | index($d))][0].id // empty'
+cert_for() { # HOST -> id of a wildcard certificate for its parent domain, else one listing exactly this host, else empty
+  api GET /nginx/certificates "${AUTH[@]}" | jq -r --arg d "$1" '
+    ($d | sub("^[^.]+\\."; "*.")) as $w
+    | ([.[] | select(.domain_names | index($w))] | sort_by(.expires_on) | last // empty | .id)
+      // ([.[] | select(.domain_names | index($d))] | sort_by(.expires_on) | last // empty | .id)
+      // empty'
 }
 
-check_wildcard() { # ID DOMAIN
-  api GET "/nginx/certificates/$1" "${AUTH[@]}" | jq -e --arg d "$2" '.domain_names | index($d)' >/dev/null \
-    || die "certificate #$1 is not the $2 wildcard any more; update the number at the top of this script"
+certificate() { # HOST -> a certificate id, requesting one through the HTTP challenge when NPM has none
+  local host="$1" id
+  id=$(cert_for "$host")
+  if [ -n "$id" ]; then
+    echo "[cert] $host: using certificate #$id" >&2
+  else
+    echo "[cert] $host: requesting a certificate through the HTTP challenge…" >&2
+    id=$(jq -n --arg d "$host" '{provider: "letsencrypt", nice_name: $d, domain_names: [$d], meta: {dns_challenge: false}}' \
+      | api POST /nginx/certificates "${AUTH[@]}" -H 'Content-Type: application/json' --data-binary @- | jq -r .id)
+    echo "[cert] $host: created certificate #$id" >&2
+  fi
+  printf '%s' "$id"
 }
-check_wildcard "$WILDCARD_MODY_ES" '*.mody.es'
-MODY_ES_CERT=$WILDCARD_MODY_ES
-check_wildcard "$WILDCARD_MODY_CLOUD" '*.mody.cloud'
-
-
-PHYCTICIO_CERT=$(cert_for auth.phycticio.com)
-if [ -n "$PHYCTICIO_CERT" ]; then
-  echo "[cert] auth.phycticio.com: using existing certificate #$PHYCTICIO_CERT"
-else
-  echo "[cert] Requesting auth.phycticio.com through the HTTP challenge…"
-  PHYCTICIO_CERT=$(jq -n '{provider: "letsencrypt", nice_name: "auth.phycticio.com", domain_names: ["auth.phycticio.com"], meta: {dns_challenge: false}}' \
-    | api POST /nginx/certificates "${AUTH[@]}" -H 'Content-Type: application/json' --data-binary @- | jq -r .id)
-  echo "[cert] Created certificate #$PHYCTICIO_CERT"
-fi
 
 # --- proxy hosts
 # Berlina: long timeouts and no buffering, for live logs and large resumable uploads later.
@@ -103,16 +103,14 @@ upsert_host() { # DOMAIN PORT CERT_ID ADVANCED_CONFIG
   fi
 }
 
-upsert_host berlina.mody.es 8400 "$MODY_ES_CERT" "$BERLINA_ADVANCED"
-upsert_host auth.mody.es 9091 "$MODY_ES_CERT" ''
-upsert_host auth.mody.cloud 9091 "$WILDCARD_MODY_CLOUD" ''
-upsert_host auth.phycticio.com 9091 "$PHYCTICIO_CERT" ''
+upsert_host "$BERLINA_HOST" 8400 "$(certificate "$BERLINA_HOST")" "$BERLINA_ADVANCED"
+for h in "${AUTH_HOSTS[@]}"; do upsert_host "$h" 9091 "$(certificate "$h")" ''; done
 # upsert_host clears the auth hosts' advanced config: put Berlina's look on the sign-in pages back.
 bash "$(dirname "$0")/auth-theme.sh"
 
 # --- check from outside (through Cloudflare)
 sleep 3
-for url in https://berlina.mody.es/healthz https://auth.mody.es/api/health https://auth.mody.cloud/api/health https://auth.phycticio.com/api/health; do
+for url in "$BERLINA_URL/healthz" $(for h in "${AUTH_HOSTS[@]}"; do echo "https://$h/api/health"; done); do
   code=$(curl -sS -m 20 -o /dev/null -w '%{http_code}' "$url" || echo "---")
   echo "[check] $url -> $code"
 done

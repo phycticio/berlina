@@ -7,9 +7,15 @@ import { randomInt } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Group } from './users.ts';
 
-/** Who may use Navidrome: the same groups Authelia lets into music.mody.cloud. */
-export const MUSIC_GROUPS: readonly Group[] = ['admins', 'family', 'navidrome'];
-export const canUseMusic = (groups: readonly string[]) => groups.some((g) => (MUSIC_GROUPS as readonly string[]).includes(g));
+/**
+ * Who may use Navidrome: the same groups Authelia lets into its web UI (`music.groups` in berlina.yaml,
+ * BERLINA_MUSIC_GROUPS, comma-separated). Nobody when it isn't set.
+ */
+export const musicGroups = (): Group[] => (process.env.BERLINA_MUSIC_GROUPS ?? '').split(',').map((g) => g.trim()).filter(Boolean);
+export const canUseMusic = (groups: readonly string[]) => {
+  const allowed = musicGroups();
+  return groups.some((g) => allowed.includes(g));
+};
 
 export class MusicError extends Error {
   status: number;

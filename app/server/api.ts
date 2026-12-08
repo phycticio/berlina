@@ -3,6 +3,7 @@ import { appsFor } from './apps.ts';
 import { audit, listAudit } from './audit.ts';
 import { config } from './config.ts';
 import { registerAccessApi } from './accessApi.ts';
+import { registerBookmarksApi } from './bookmarksApi.ts';
 import { registerDockerApi } from './dockerApi.ts';
 import { registerFilesApi } from './filesApi.ts';
 import { registerSharesApi } from './sharesApi.ts';
@@ -10,10 +11,10 @@ import { hostView } from './host.ts';
 import { renewSessionCookie } from './auth.ts';
 import { SESSION_COOKIE, endOtherSessions, endOwnSession, listSessions } from './sessions.ts';
 import { clientIp, requireAdmin, requireRecentAuth, requireRecentAuthForChanges, requireSession } from './http.ts';
-import { MusicError, canUseMusic, lockMusicPassword, musicConfigured, musicServer, setMusicPassword } from './music.ts';
+import { MusicError, canUseMusic, musicGroups, lockMusicPassword, musicConfigured, musicServer, setMusicPassword } from './music.ts';
 import { latestMessage } from './notifications.ts';
 import { verifyPassword } from './passwords.ts';
-import { GROUPS, UserError, createUser, getPasswordHash, getUser, listUsers, setPassword, updateUser } from './users.ts';
+import { knownGroups, UserError, createUser, getPasswordHash, getUser, listUsers, setPassword, updateUser } from './users.ts';
 
 type Body = Record<string, unknown>;
 
@@ -72,6 +73,7 @@ export function registerApi(app: FastifyInstance): void {
 
       registerFilesApi(api);
       registerSharesApi(api);
+      registerBookmarksApi(api);
 
       api.post('/me/password', async (req, reply) => {
         const body = (req.body ?? {}) as Body;
@@ -128,7 +130,7 @@ export function registerApi(app: FastifyInstance): void {
 
         admin.get('/host', async () => hostView());
 
-        admin.get('/users', async () => ({ users: listUsers(), groups: GROUPS }));
+        admin.get('/users', async () => ({ users: listUsers(), groups: knownGroups(), musicGroups: musicGroups() }));
 
         admin.post('/users', async (req, reply) => {
           const b = (req.body ?? {}) as Body;

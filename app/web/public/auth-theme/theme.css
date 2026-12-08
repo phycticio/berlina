@@ -1,5 +1,5 @@
 /*
- * Berlina look for the Authelia sign-in pages (auth.mody.es, auth.mody.cloud, auth.phycticio.com).
+ * Berlina look for the Authelia sign-in pages (scripts/auth-theme.sh puts it on each sign-in host).
  * NPM adds <link rel="stylesheet" href="/berlina-theme/theme.css"> to Authelia's HTML and proxies
  * /berlina-theme/ to Berlina's /auth-theme/ (scripts/auth-theme.sh). Authelia's CSP allows styles,
  * fonts and images from its own origin, so everything here is loaded from that origin.

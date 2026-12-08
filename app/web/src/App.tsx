@@ -3,6 +3,7 @@ import { go } from './nav';
 import { api, logout, setCsrf, usedPasskey, type Me } from './api';
 import { Account } from './pages/Account';
 import { Activity } from './pages/Activity';
+import { Bookmarks } from './pages/Bookmarks';
 import { ContainerPage } from './pages/Container';
 import { Containers } from './pages/Containers';
 import { Files } from './pages/Files';
@@ -28,6 +29,7 @@ interface Route {
 
 const ROUTES: Route[] = [
   { path: '/', label: 'Apps', render: (me) => <Home me={me} /> },
+  { path: '/bookmarks', label: 'Bookmarks', render: (me) => <Bookmarks me={me} /> },
   { path: '/files', label: 'Files', render: (me) => <Files me={me} /> },
   { path: '/shares', label: 'Share links', render: (me) => <ShareLinks isAdmin={me.isAdmin} /> },
   { path: '/server', label: 'Server', admin: true, render: () => <Server /> },

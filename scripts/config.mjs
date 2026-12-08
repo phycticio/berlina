@@ -1,22 +1,29 @@
 #!/usr/bin/env node
-// Turns berlina.yaml (this server's settings, not in git) into the two files the rest of the project reads:
-//   compose.override.yaml  host folders mounted into the containers; Docker Compose merges it with compose.yaml
-//   .config.env            the same settings for the shell scripts (scripts/lib/config.sh reads it)
-// Run on the Mac (it uses the app's own `yaml` package): node scripts/config.mjs. scripts/deploy.sh runs it first.
-// Neither output is in git; never edit them by hand.
-import { writeFileSync, readFileSync, renameSync } from 'node:fs';
+// Turns berlina.yaml (this server's settings, not in git) into the files the rest of the project reads:
+//   compose.override.yaml               host folders, addresses and settings for the containers; Docker Compose
+//                                       merges it with compose.yaml
+//   authelia/generated/configuration.yml  Authelia's configuration: authelia/configuration.template.yml filled in
+//   .config.env                         the same settings for the shell scripts (scripts/lib/config.sh reads it)
+// Run where the project is edited (it uses the app's own `yaml` package): node scripts/config.mjs [berlina.yaml].
+// scripts/deploy.sh runs it first. None of the outputs is in git; never edit them by hand.
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const require = createRequire(join(root, 'app', 'package.json'));
+// The yaml package: the app's own (where the project is edited), or the one in Berlina's image, where the
+// installer runs this script (a server has no Node of its own): docker run … berlina-app node /work/scripts/config.mjs
 let YAML;
-try {
-  YAML = require('yaml');
-} catch {
-  fail('the yaml package is missing: run "npm install" in app/ first');
+for (const base of [join(root, 'app', 'package.json'), '/app/package.json']) {
+  try {
+    YAML = createRequire(base)('yaml');
+    break;
+  } catch {
+    // try the next place
+  }
 }
+if (!YAML) fail('the yaml package is missing: run "npm install" in app/ first');
 
 function fail(msg) {
   console.error(`[config] ${msg}`);
@@ -45,11 +52,195 @@ function object(value, where) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail(`${where} must be a mapping`);
   return value;
 }
+function list(value, where) {
+  if (!Array.isArray(value)) fail(`${where} must be a list`);
+  return value;
+}
+function str(value, where, max = 200) {
+  if (typeof value !== 'string' || !value.trim() || value.length > max || /[\n\r]/.test(value)) fail(`${where} must be a short text`);
+  return value.trim();
+}
+function bool(value, where) {
+  if (value != null && typeof value !== 'boolean') fail(`${where} must be true or false`);
+  return value === true;
+}
+/** An https:// (or http:// when allowed) address without a path, query or user. */
+function origin(value, where, { http = false, path = false } = {}) {
+  let u;
+  try {
+    u = new URL(value);
+  } catch {
+    fail(`${where} must be a full address such as https://berlina.example.com`);
+  }
+  if (!(u.protocol === 'https:' || (http && u.protocol === 'http:'))) fail(`${where} must start with https://`);
+  if (u.username || u.password || u.search || u.hash || (!path && u.pathname !== '/')) fail(`${where} must be just the address, without a path`);
+  if (/['"`$\\\s]/.test(value)) fail(`${where} contains a quote, $, \\ or a space`);
+  return path ? value.replace(/\/+$/, '') : u.origin;
+}
+const NAME = /^[a-z][a-z0-9-]{0,31}$/;
+const DOMAIN = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 const server = object(cfg.server, 'server');
-if (typeof server.ssh !== 'string' || !/^[A-Za-z0-9._@-]+$/.test(server.ssh)) fail('server.ssh must be an ssh host name');
+// Only scripts/deploy.sh needs it (it copies the project from where it is edited); an install made on the server has none.
+if (server.ssh != null && (typeof server.ssh !== 'string' || !/^[A-Za-z0-9._@-]+$/.test(server.ssh))) fail('server.ssh must be an ssh host name');
+// The app's image: an install pins the release's image by digest; without it, compose.yaml's local build.
+const appImage = server.image ?? process.env.BERLINA_APP_IMAGE ?? null; // the installer passes the release's
+if (appImage != null && (typeof appImage !== 'string' || !/^[a-z0-9][a-z0-9._/:-]*(@sha256:[a-f0-9]{64})?$/.test(appImage))) fail('server.image must be an image name, e.g. ghcr.io/owner/berlina-app@sha256:…');
 const projectDir = path(server.project_dir, 'server.project_dir');
 const controlDir = path(server.control_dir, 'server.control_dir');
+const PLATFORMS = ['linux', 'macos-colima'];
+const platform = server.platform ?? 'linux';
+if (!PLATFORMS.includes(platform)) fail(`server.platform must be one of: ${PLATFORMS.join(', ')}`);
+// The group that owns the Docker socket where the containers run: the socket proxy needs it to read the socket.
+let dockerGid = server.docker_gid;
+if (dockerGid == null && platform === 'macos-colima') dockerGid = 991;
+if (dockerGid == null) {
+  try {
+    dockerGid = statSync('/var/run/docker.sock').gid;
+  } catch {
+    fail('server.docker_gid is missing (the group id that owns /var/run/docker.sock on the server)');
+  }
+}
+if (!Number.isSafeInteger(dockerGid) || dockerGid < 0) fail('server.docker_gid must be a group id (a whole number)');
+
+// ── site: Berlina's address and the sign-in addresses (Authelia)
+const site = object(cfg.site, 'site');
+const siteUrl = origin(site.url, 'site.url');
+const timezone = site.timezone == null ? 'UTC' : str(site.timezone, 'site.timezone', 64);
+if (!/^[A-Za-z0-9_+\-\/]+$/.test(timezone)) fail('site.timezone must be a name such as Europe/Madrid');
+const signIn = list(site.sign_in, 'site.sign_in').map((s, i) => {
+  const where = `site.sign_in[${i}]`;
+  object(s, where);
+  const domain = typeof s.domain === 'string' ? s.domain.toLowerCase() : '';
+  if (!DOMAIN.test(domain)) fail(`${where}.domain must be a domain such as example.com`);
+  const url = origin(s.url, `${where}.url`);
+  const host = new URL(url).hostname;
+  if (host !== domain && !host.endsWith(`.${domain}`)) fail(`${where}.url must be on ${domain}`);
+  return { domain, url };
+});
+if (!signIn.length) fail('site.sign_in needs at least one entry');
+if (new Set(signIn.map((s) => s.domain)).size !== signIn.length) fail('site.sign_in lists a domain twice');
+const issuer = signIn[0].url;
+
+// ── mail (optional): the SMTP relay for Authelia's emails and share link emails
+let mail = null;
+if (cfg.mail != null) {
+  const m = object(cfg.mail, 'mail');
+  const host = str(m.host, 'mail.host', 253).toLowerCase();
+  if (!DOMAIN.test(host)) fail('mail.host must be a host name');
+  const port = m.port ?? 587;
+  if (![25, 465, 587, 2525].includes(port)) fail('mail.port must be 25, 465, 587 or 2525');
+  const from = str(m.from, 'mail.from', 254);
+  if (!/^[^\s@"'<>`$\\]+@[a-z0-9.-]+$/i.test(from)) fail('mail.from must be an email address');
+  const secret = m.secret ?? 'smtp';
+  if (!NAME.test(secret)) fail('mail.secret must be lowercase letters, digits and -');
+  mail = { host, port, from, secret };
+}
+
+// ── proxy: what sits in front of Berlina.
+//   caddy = Caddy in Berlina's compose project, on ports 80 and 443, with its own certificates
+//   npm   = Nginx Proxy Manager (scripts/npm-setup.sh; Berlina reads its logs)
+//   none  = something else you set up
+const proxy = cfg.proxy == null ? {} : object(cfg.proxy, 'proxy');
+const proxyType = proxy.type ?? 'none';
+if (!['caddy', 'npm', 'none'].includes(proxyType)) fail('proxy.type must be caddy, npm or none');
+const npmVolume = proxy.npm_volume ?? 'proxy_data';
+if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(npmVolume)) fail('proxy.npm_volume must be a Docker volume name');
+let caddy = null;
+if (proxyType === 'caddy') {
+  // tls: acme = Let's Encrypt (ports 80/443 reachable from the internet, DNS pointing here);
+  //      internal = Caddy's own certificate authority (a private network; each device must trust its root).
+  const tls = proxy.tls ?? 'acme';
+  if (!['acme', 'internal'].includes(tls)) fail('proxy.tls must be acme or internal');
+  let email = null;
+  if (tls === 'acme') {
+    email = str(proxy.email, 'proxy.email (Let\'s Encrypt writes to it about the certificates)', 254);
+    if (!/^[^\s@"'<>`$\\{}]+@[a-z0-9.-]+$/i.test(email)) fail('proxy.email must be an email address');
+  }
+  // Other apps on this server behind Caddy: host -> address, with Berlina's login in front unless auth: false.
+  const routes = list(proxy.routes ?? [], 'proxy.routes').map((r, i) => {
+    const where = `proxy.routes[${i}]`;
+    object(r, where);
+    const host = typeof r.host === 'string' ? r.host.toLowerCase() : '';
+    if (!DOMAIN.test(host)) fail(`${where}.host must be a host name`);
+    if (typeof r.to !== 'string' || !/^[a-z0-9._-]+:\d{1,5}$/i.test(r.to)) fail(`${where}.to must be host:port, e.g. uptime-kuma:3001`);
+    return { host, to: r.to, auth: r.auth !== false };
+  });
+  caddy = { tls, email, routes };
+}
+
+// ── groups: admins and family always exist; the others are named here
+const groups = [...new Set(['admins', 'family', ...list(cfg.groups ?? [], 'groups').map((g, i) => {
+  if (typeof g !== 'string' || !NAME.test(g)) fail(`groups[${i}] must be lowercase letters, digits and -`);
+  return g;
+})])];
+function knownGroups(value, where) {
+  return list(value, where).map((g, i) => {
+    if (!groups.includes(g)) fail(`${where}[${i}]: "${g}" is not a group (add it to groups)`);
+    return g;
+  });
+}
+
+// ── music (optional): Navidrome app passwords
+let music = null;
+if (cfg.music != null) {
+  const m = object(cfg.music, 'music');
+  music = {
+    url: origin(m.url, 'music.url', { http: true }),
+    publicUrl: origin(m.public_url, 'music.public_url'),
+    adminUser: m.admin_user == null ? 'berlina' : str(m.admin_user, 'music.admin_user', 64),
+    groups: knownGroups(m.groups ?? [], 'music.groups'),
+  };
+}
+
+// ── launcher: the apps on Berlina's home page
+const launcherIds = new Set();
+const launcher = list(cfg.launcher ?? [], 'launcher').map((a, i) => {
+  const where = `launcher[${i}]`;
+  object(a, where);
+  if (typeof a.id !== 'string' || !NAME.test(a.id)) fail(`${where}.id must be lowercase letters, digits and -`);
+  if (launcherIds.has(a.id)) fail(`launcher id "${a.id}" is used twice`);
+  launcherIds.add(a.id);
+  return {
+    id: a.id,
+    name: str(a.name, `${where}.name`, 60),
+    url: origin(a.url, `${where}.url`, { http: true, path: true }),
+    description: a.description == null ? '' : str(a.description, `${where}.description`),
+    groups: knownGroups(a.groups, `${where}.groups`),
+    sso: bool(a.sso, `${where}.sso`),
+    ...(bool(a.same_tab, `${where}.same_tab`) ? { sameTab: true } : {}),
+  };
+});
+
+// ── sso: Authelia rules, OIDC policies and clients for the apps behind Berlina's login
+const sso = cfg.sso == null ? {} : object(cfg.sso, 'sso');
+const accessRules = list(sso.access_rules ?? [], 'sso.access_rules').map((r, i) => object(r, `sso.access_rules[${i}]`));
+const oidcPolicies = sso.oidc_policies == null ? {} : object(sso.oidc_policies, 'sso.oidc_policies');
+for (const name of Object.keys(oidcPolicies)) {
+  if (!/^[a-z][a-z0-9_]{0,31}$/.test(name) || name === 'admins_2fa') fail(`sso.oidc_policies.${name}: use another name`);
+}
+const clientIds = new Set(['berlina']);
+const oidcClients = list(sso.oidc_clients ?? [], 'sso.oidc_clients').map((c, i) => {
+  const where = `sso.oidc_clients[${i}]`;
+  object(c, where);
+  if (typeof c.client_id !== 'string' || !NAME.test(c.client_id)) fail(`${where}.client_id must be lowercase letters, digits and -`);
+  if (clientIds.has(c.client_id)) fail(`${where}: client_id "${c.client_id}" is used twice (berlina is Berlina's own)`);
+  clientIds.add(c.client_id);
+  if ('client_secret' in c) fail(`${where}: leave client_secret out; it is /secrets/oidc-client-${c.client_id}.digest`);
+  if (c.authorization_policy && c.authorization_policy !== 'admins_2fa' && !(c.authorization_policy in oidcPolicies)) {
+    fail(`${where}.authorization_policy "${c.authorization_policy}" is not in sso.oidc_policies`);
+  }
+  return c;
+});
+// Every "group:<name>" in the rules must be a group people can be put in; a typo would lock them out quietly.
+(function checkSubjects(v, where) {
+  if (typeof v === 'string') {
+    if (v.includes('{{') || v.includes('}}')) fail(`${where} contains double curly braces (Authelia's template syntax)`);
+    const g = /^group:(.+)$/.exec(v)?.[1];
+    if (g && !groups.includes(g)) fail(`${where}: "${g}" is not a group (add it to groups)`);
+  } else if (Array.isArray(v)) v.forEach((x, i) => checkSubjects(x, `${where}[${i}]`));
+  else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) checkSubjects(x, `${where}.${k}`);
+})(sso, 'sso');
 
 const apps = cfg.apps == null ? {} : object(cfg.apps, 'apps');
 const APP_KEYS = ['charlie_control', 'charlie', 'npm', 'uptime_kuma', 'navidrome', 'akaunting', 'mody_cloud', 'jellyfin_data'];
@@ -79,48 +270,253 @@ const previewDir = previews ? path(previews.dir, 'previews.dir') : null;
 const previewBytes = previews?.max_bytes ?? 53687091200;
 if (!Number.isSafeInteger(previewBytes) || previewBytes <= 0) fail('previews.max_bytes must be a whole number of bytes');
 
-// Drives the host-status job expects to see mounted: every /Volumes/<name> the settings use.
+// Drives the host-status job expects to see mounted. On a Mac: every /Volumes/<name> the settings use, by name.
+// On Linux: every /mnt/<name> and /media/<user>/<name> they use, by path (other folders may be on the system disk).
 const expected = [...new Set([...drives.map((d) => d.path), previewDir, projectDir].filter(Boolean)
-  .map((p) => /^\/Volumes\/([^/]+)/.exec(p)?.[1]).filter(Boolean))];
+  .map((p) => (platform === 'linux' ? /^(\/mnt\/[^/]+|\/media\/[^/]+\/[^/]+)/.exec(p)?.[1] : /^\/Volumes\/([^/]+)/.exec(p)?.[1]))
+  .filter(Boolean))];
 if (expected.some((n) => n.includes(','))) fail('a drive name under /Volumes contains a comma');
 
 // ── compose.override.yaml
 const secrets = `${controlDir}/secrets`;
 const appVolumes = [
-  `${controlDir}/status:/host-status:ro`, // written by the es.mody.berlina.host-status job
+  `${controlDir}/status:/host-status:ro`, // written by the host-status job
   `${secrets}/app/oidc-client-berlina.secret:/run/secrets/oidc-client-berlina.secret:ro`,
-  `${secrets}/authelia/brevo.username:/run/secrets/brevo.username:ro`,
-  `${secrets}/authelia/brevo.password:/run/secrets/brevo.password:ro`,
+  ...(mail
+    ? [
+        `${secrets}/authelia/${mail.secret}.username:/run/secrets/smtp.username:ro`,
+        `${secrets}/authelia/${mail.secret}.password:/run/secrets/smtp.password:ro`,
+      ]
+    : []),
   // Music app passwords (server/music.ts): the folder, so it may be filled after Berlina starts
   // (scripts/navidrome-app-passwords.sh writes berlina-admin.password into it).
-  `${secrets}/navidrome:/run/secrets/navidrome:ro`,
+  ...(music ? [`${secrets}/navidrome:/run/secrets/navidrome:ro`] : []),
   ...drives.map((d) => `${d.path}:/files/${d.id}${d.writable ? '' : ':ro'}`),
 ];
 if (previewDir) appVolumes.push(`${previewDir}:/previews`);
 if (drives.some((d) => d.usesPolicy)) appVolumes.push(`${apps.charlie_control}/elements/policy:/elements-policy`);
+// NPM's access and error logs, read-only: only the `logs` folder of its data volume, never its database.
+if (proxyType === 'npm') appVolumes.push({ type: 'volume', source: 'npm_data', target: '/npm-logs', read_only: true, volume: { subpath: 'logs' } });
+
+const appEnv = {
+  BERLINA_PUBLIC_URL: siteUrl,
+  BERLINA_PLATFORM: platform === 'linux' ? 'linux' : 'macos',
+  BERLINA_OIDC_ISSUER: issuer,
+  BERLINA_DRIVES: JSON.stringify(drives.map(({ path: _p, ...d }) => d)),
+  BERLINA_PREVIEW_CACHE_BYTES: String(previewBytes),
+  ...(previewDir ? {} : { BERLINA_PREVIEW_DIR: '' }),
+  BERLINA_GROUPS: groups.join(','),
+  BERLINA_APPS: JSON.stringify(launcher),
+  // The drives are virtiofs shares from the Mac (FUSE). A drive missing when Colima started shows up as a plain
+  // folder on the VM disk; Berlina then calls it "not connected" instead of writing into the VM.
+  ...(platform === 'macos-colima' ? { BERLINA_DRIVE_FS_TYPE: '0x65735546' } : {}),
+  // On Linux an unmounted drive is an empty mount point: each drive's top folder holds .berlina-drive
+  // (scripts/drive-marker.sh makes it), and a drive without it is "not connected".
+  ...(platform === 'linux' ? { BERLINA_DRIVE_MARKER: '.berlina-drive' } : {}),
+  // Share link emails (server/mail.ts): the same SMTP relay, login and sender as Authelia.
+  ...(mail
+    ? {
+        BERLINA_SMTP_HOST: mail.host,
+        BERLINA_SMTP_PORT: String(mail.port),
+        BERLINA_SMTP_USER_FILE: '/run/secrets/smtp.username',
+        BERLINA_SMTP_PASSWORD_FILE: '/run/secrets/smtp.password',
+        BERLINA_MAIL_FROM: mail.from,
+      }
+    : {}),
+  ...(music
+    ? {
+        BERLINA_NAVIDROME_URL: music.url,
+        BERLINA_NAVIDROME_PUBLIC_URL: music.publicUrl,
+        BERLINA_NAVIDROME_ADMIN_USER: music.adminUser,
+        BERLINA_NAVIDROME_ADMIN_PASSWORD_FILE: `/run/secrets/navidrome/${music.adminUser}-admin.password`,
+        BERLINA_MUSIC_GROUPS: music.groups.join(','),
+      }
+    : {}),
+};
+
+// ── Caddy (proxy.type caddy)
+const siteHost = new URL(siteUrl).hostname;
+const signInHosts = signIn.map((s) => new URL(s.url).hostname);
+const CADDY_CA = '/run/secrets/caddy-root.crt';
+let caddyfile = null;
+const caddyServices = {};
+if (caddy) {
+  for (const r of caddy.routes) {
+    if ([siteHost, ...signInHosts].includes(r.host)) fail(`proxy.routes: ${r.host} is Berlina's own address`);
+    if (r.auth && !signIn.some((s) => r.host === s.domain || r.host.endsWith(`.${s.domain}`))) {
+      fail(`proxy.routes: ${r.host} uses Berlina's login, so it must be on a site.sign_in domain`);
+    }
+  }
+  const signInFor = (host) => signIn.find((s) => host === s.domain || host.endsWith(`.${s.domain}`));
+  const lines = [
+    '# Generated by scripts/config.mjs from berlina.yaml. Don\'t edit: change berlina.yaml and run it again.',
+    '{',
+    ...(caddy.tls === 'acme'
+      ? [`\temail ${caddy.email}`]
+      : [
+          '\tlocal_certs',
+          '\t# Berlina\'s own certificate authority (scripts/gen-secrets.sh), so the app and people\'s devices can trust it.',
+          '\tpki {',
+          '\t\tca local {',
+          '\t\t\tname "Berlina local CA"',
+          '\t\t\troot {',
+          '\t\t\t\tcert /secrets/root.crt',
+          '\t\t\t\tkey /secrets/root.key',
+          '\t\t\t}',
+          '\t\t}',
+          '\t}',
+        ]),
+    '}',
+    '',
+    `${siteHost} {`,
+    '\t# Live logs and events (SSE) go out as they come; big uploads come in 50 MB chunks (tus).',
+    '\treverse_proxy app:8400 {',
+    '\t\tflush_interval -1',
+    '\t}',
+    '}',
+    '',
+    ...signInHosts.flatMap((h) => [`${h} {`, '\treverse_proxy authelia:9091', '}', '']),
+    ...caddy.routes.flatMap((r) => [
+      `${r.host} {`,
+      ...(r.auth
+        ? [
+            '\t# Berlina\'s login first (Authelia\'s rules in berlina.yaml, sso.access_rules)',
+            '\tforward_auth authelia:9091 {',
+            `\t\turi /api/authz/forward-auth?authelia_url=${signInFor(r.host).url}/`,
+            '\t\tcopy_headers Remote-User Remote-Groups Remote-Email Remote-Name',
+            '\t}',
+          ]
+        : []),
+      `\treverse_proxy ${r.to}`,
+      '}',
+      '',
+    ]),
+  ];
+  caddyfile = lines.join('\n');
+  caddyServices.caddy = {
+    image: 'caddy:2.11.1-alpine',
+    container_name: 'berlina_caddy',
+    restart: 'unless-stopped',
+    mem_limit: '256m',
+    ports: ['80:80', '443:443', '443:443/udp'],
+    volumes: [
+      './caddy/generated/Caddyfile:/etc/caddy/Caddyfile:ro',
+      'caddy_data:/data',
+      'caddy_config:/config',
+      ...(caddy.tls === 'internal' ? [`${secrets}/caddy:/secrets:ro`] : []),
+    ],
+    // Inside Berlina's network, its addresses lead straight to Caddy: the app reaches the sign-in service by its
+    // public name without going out and back in (routers often can't), and with the right certificate.
+    networks: { default: { aliases: [siteHost, ...signInHosts] } },
+    cap_drop: ['ALL'],
+    cap_add: ['NET_BIND_SERVICE'],
+    security_opt: ['no-new-privileges:true'],
+  };
+}
 
 const override = {
   services: {
     app: {
-      environment: {
-        BERLINA_DRIVES: JSON.stringify(drives.map(({ path: _p, ...d }) => d)),
-        BERLINA_PREVIEW_CACHE_BYTES: String(previewBytes),
-        ...(previewDir ? {} : { BERLINA_PREVIEW_DIR: '' }),
-      },
-      volumes: appVolumes,
+      ...(appImage ? { image: appImage, pull_policy: 'missing' } : {}),
+      environment: { ...appEnv, ...(caddy?.tls === 'internal' ? { NODE_EXTRA_CA_CERTS: CADDY_CA } : {}) },
+      volumes: [
+        ...appVolumes,
+        // The app trusts Berlina's own certificate authority when it reaches the sign-in service.
+        ...(caddy?.tls === 'internal' ? [`${secrets}/caddy/root.crt:${CADDY_CA}:ro`] : []),
+      ],
     },
-    authelia: { volumes: [`${secrets}/authelia:/secrets:ro`] },
+    ...caddyServices,
+    authelia: {
+      environment: { TZ: timezone },
+      volumes: [`${secrets}/authelia:/secrets:ro`],
+    },
+    'socket-proxy': { user: `65534:${dockerGid}` },
   },
+  ...(proxyType === 'npm' ? { volumes: { npm_data: { external: true, name: npmVolume } } } : {}),
+  ...(caddy ? { volumes: { caddy_data: {}, caddy_config: {} } } : {}),
 };
+
+// ── authelia/generated/configuration.yml
+// Secret file paths become Authelia template expressions after YAML.stringify, which can't write them itself.
+const secretRef = (file) => `@@SECRET:${file}@@`;
+function block(value, indent) {
+  const pad = ' '.repeat(indent);
+  return YAML.stringify(value, { lineWidth: 0 })
+    .trimEnd()
+    .split('\n')
+    .map((l) => pad + l)
+    .join('\n');
+}
+const autheliaParts = {
+  ACCESS_RULES: [...accessRules, { domain: signIn.map((s) => `*.${s.domain}`), policy: 'deny' }],
+  COOKIES: signIn.map((s, i) => ({
+    domain: s.domain,
+    authelia_url: s.url,
+    ...(i === 0 ? { default_redirection_url: siteUrl } : {}),
+  })),
+  NOTIFIER: mail
+    ? {
+        smtp: {
+          address: `${mail.port === 465 ? 'submissions' : 'submission'}://${mail.host}:${mail.port}`,
+          username: secretRef(`/secrets/${mail.secret}.username`),
+          password: secretRef(`/secrets/${mail.secret}.password`),
+          sender: `Berlina <${mail.from}>`,
+          identifier: new URL(issuer).hostname,
+        },
+      }
+    : // No mail: one-time codes go to a file; admins see the latest one on Berlina's People page.
+      { filesystem: { filename: '/config/notify/notification.txt' } },
+  OIDC_POLICIES: Object.keys(oidcPolicies).length ? oidcPolicies : null,
+  OIDC_CLIENTS: [
+    {
+      client_id: 'berlina',
+      client_name: 'Berlina',
+      client_secret: secretRef('/secrets/oidc-client-berlina.digest'),
+      public: false,
+      authorization_policy: 'admins_2fa',
+      consent_mode: 'implicit',
+      require_pkce: true,
+      pkce_challenge_method: 'S256',
+      redirect_uris: [`${siteUrl}/auth/callback`],
+      scopes: ['openid', 'profile', 'email', 'groups'],
+      response_types: ['code'],
+      grant_types: ['authorization_code'],
+      token_endpoint_auth_method: 'client_secret_basic',
+    },
+    ...oidcClients.map((c) => {
+      const { client_id, client_name, ...rest } = c;
+      return { client_id, client_name, ...(c.public === true ? {} : { client_secret: secretRef(`/secrets/oidc-client-${client_id}.digest`) }), ...rest };
+    }),
+  ],
+};
+const template = readFileSync(join(root, 'authelia', 'configuration.template.yml'), 'utf8');
+const seen = new Set();
+let authelia = template.replace(/^( *)#=([A-Z_]+)[ \t]*$/gm, (_m, pad, name) => {
+  if (!(name in autheliaParts)) fail(`authelia/configuration.template.yml: unknown marker #=${name}`);
+  seen.add(name);
+  const value = autheliaParts[name];
+  return value == null ? `${pad}# (none)` : block(value, pad.length);
+});
+for (const name of Object.keys(autheliaParts)) if (!seen.has(name)) fail(`authelia/configuration.template.yml: marker #=${name} is missing`);
+authelia = authelia.replace(/(['"]?)@@SECRET:([^@'"]+)@@\1/g, (_m, _q, file) => `{{ secret "${file}" | msquote }}`);
+if (authelia.includes('@@SECRET:')) fail('a secret reference was not rendered');
+const autheliaHeader = '# Generated by scripts/config.mjs from authelia/configuration.template.yml and berlina.yaml. Don\'t edit:\n# change those and run it again.\n';
 
 // ── .config.env (single-quoted: the checks above keep quotes and $ out of every value)
 const env = {
-  BERLINA_SSH: server.ssh,
+  BERLINA_SSH: server.ssh ?? '',
   BERLINA_DIR: projectDir,
   BERLINA_CONTROL: controlDir,
   BERLINA_SECRETS: secrets,
   BERLINA_PREVIEW_DIR: previewDir ?? '',
   BERLINA_EXPECTED_VOLUMES: expected.join(','),
+  BERLINA_PLATFORM: platform,
+  BERLINA_DRIVE_PATHS: drives.map((d) => d.path).join(':'), // paths never contain ":" (checked above)
+  BERLINA_URL: siteUrl,
+  BERLINA_SIGN_IN_URLS: signIn.map((s) => s.url).join(' '),
+  BERLINA_OIDC_CLIENTS: oidcClients.filter((c) => c.public !== true).map((c) => c.client_id).join(' '),
+  BERLINA_PROXY: proxyType,
+  BERLINA_PROXY_TLS: caddy?.tls ?? '',
   ...Object.fromEntries(APP_KEYS.map((k) => [`APP_${k.toUpperCase()}`, apps[k] ?? ''])),
 };
 
@@ -132,4 +528,10 @@ function write(name, content) {
   console.log(`[config] wrote ${name}`);
 }
 write('compose.override.yaml', `# ${header}\n${YAML.stringify(override, { lineWidth: 0 })}`);
+mkdirSync(join(root, 'authelia', 'generated'), { recursive: true });
+write('authelia/generated/configuration.yml', autheliaHeader + authelia);
+if (caddyfile) {
+  mkdirSync(join(root, 'caddy', 'generated'), { recursive: true });
+  write('caddy/generated/Caddyfile', caddyfile);
+}
 write('.config.env', `# ${header}\n${Object.entries(env).map(([k, v]) => `${k}='${v}'`).join('\n')}\n`);

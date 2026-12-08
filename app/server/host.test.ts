@@ -60,3 +60,14 @@ test('old status is flagged, and no file at all is one clear alert', () => {
   assert.equal(view.stale, false);
   assert.ok(view.vmDisk && view.vmDisk.size > 0);
 });
+
+test('a Linux server: no Colima, its own words, and the same drive and disk checks', () => {
+  const s = status({ platform: 'linux', colima: null, battery: null, jellyfin: null, jobs: [], missing_volumes: ['/mnt/archive'] });
+  s.host.macos = null;
+  s.host.os = 'Ubuntu 24.04.1 LTS';
+  const texts = alertsFor(s, 10, { size: 100, used: 96, free: 4 }).map((a) => a.text);
+  assert.ok(!texts.some((t) => t.includes('Colima')), texts.join(' | '));
+  assert.ok(texts.includes('/mnt/archive is not mounted. If the server restarted, the drive may need to be replugged.'));
+  assert.ok(texts.some((t) => t.startsWith("Docker's disk is 96% full")));
+  assert.equal(alertsFor(null, null, null)[0]!.text, "No status from the server yet. Is Berlina's host-status job running?");
+});

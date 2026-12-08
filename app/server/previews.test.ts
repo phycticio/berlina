@@ -17,13 +17,13 @@ process.env.BERLINA_FILES_DIR = files;
 process.env.BERLINA_DRIVES = JSON.stringify([   // what scripts/config.mjs writes from berlina.yaml
   { id: 'movies', name: 'Movies', writable: true, usesPolicy: false },
   { id: 'elements', name: 'Elements', writable: true, usesPolicy: true },
-  { id: 'mariana', name: 'Mariana', writable: false, usesPolicy: false },
+  { id: 'cleo', name: 'Cleo', writable: false, usesPolicy: false },
   { id: 'extreme', name: 'Extreme', writable: false, usesPolicy: false },
 ]);
 process.env.BERLINA_PREVIEW_DIR = cache;
 process.env.BERLINA_ELEMENTS_POLICY = join(base, 'policy.json');
 process.env.BERLINA_AUTHELIA_USERS_FILE = join(base, 'users.yml');
-for (const d of ['movies/Shoot', 'elements', 'mariana', 'extreme']) mkdirSync(join(files, d), { recursive: true });
+for (const d of ['movies/Shoot', 'elements', 'cleo', 'extreme']) mkdirSync(join(files, d), { recursive: true });
 mkdirSync(cache);
 writeFileSync(join(base, 'policy.json'), JSON.stringify({ users: {}, folders: {} }));
 
@@ -46,7 +46,7 @@ async function photo(rel: string, orientation = 6) {
 
 before(async () => {
   useDb(openDb(':memory:'));
-  for (const [username, groups] of [['javo', ['admins']], ['mariana', ['family']]] as const) {
+  for (const [username, groups] of [['bob', ['admins']], ['cleo', ['family']]] as const) {
     await createUser({ username, displayName: username, email: `${username}@example.com`, groups: [...groups], password: 'a good long password' });
     const token = createSession(username, ['pwd'], '127.0.0.1', 'test');
     as[username] = { cookie: `${SESSION_COOKIE}=${token}`, 'x-berlina-csrf': loadSession(token)!.csrf };
@@ -59,21 +59,21 @@ before(async () => {
 
 test('thumbnails and web copies are small, upright, and made once', async () => {
   const url = `/api/files/preview?root=movies&p=${p('Shoot/DSCF0001.JPG')}`;
-  const thumb = await get('javo', `${url}&size=thumb`);
+  const thumb = await get('bob', `${url}&size=thumb`);
   assert.equal(thumb.statusCode, 200, thumb.body);
   assert.equal(thumb.headers['content-type'], 'image/webp');
   const t = await sharp(thumb.rawPayload).metadata();
   assert.ok(t.width! <= 480 && t.height! <= 480 && t.height! > t.width!, `thumb ${t.width}x${t.height}`);
   assert.ok(thumb.rawPayload.length < 60_000);
 
-  const web = await get('javo', `${url}&size=web`);
+  const web = await get('bob', `${url}&size=web`);
   assert.equal(web.statusCode, 200);
   assert.equal(web.headers['content-type'], 'image/jpeg');
   const w = await sharp(web.rawPayload).metadata();
   assert.deepEqual([w.width, w.height], [1920, 2560]);
   assert.equal(w.exif, undefined, 'no metadata (GPS) in the copies');
 
-  const info = (await get('javo', `${url}&size=info`)).json();
+  const info = (await get('bob', `${url}&size=info`)).json();
   assert.equal(info.width, 3000);
   assert.equal(info.height, 4000);
   assert.equal(info.source, 'image');
@@ -83,7 +83,7 @@ test('thumbnails and web copies are small, upright, and made once', async () => 
   assert.equal(before.length, 3);
   const json = readdirSync(cache, { recursive: true }).map(String).find((f) => f.endsWith('.json'))!;
   const made = statSync(join(cache, json)).mtimeMs;
-  assert.equal((await get('javo', `${url}&size=thumb`)).statusCode, 200);
+  assert.equal((await get('bob', `${url}&size=thumb`)).statusCode, 200);
   assert.deepEqual(cacheFiles(), before);
   assert.equal(statSync(join(cache, json)).mtimeMs, made);
 });
@@ -92,7 +92,7 @@ test('asking for the same photo many times at once makes its copies once', async
   await photo('movies/Shoot/DSCF0002.JPG', 1);
   const before = cacheFiles().length;
   const url = `/api/files/preview?root=movies&p=${p('Shoot/DSCF0002.JPG')}`;
-  const answers = await Promise.all(['thumb', 'web', 'info', 'thumb', 'web'].map((size) => get('javo', `${url}&size=${size}`)));
+  const answers = await Promise.all(['thumb', 'web', 'info', 'thumb', 'web'].map((size) => get('bob', `${url}&size=${size}`)));
   assert.deepEqual(answers.map((a) => a.statusCode), [200, 200, 200, 200, 200]);
   assert.equal(cacheFiles().length, before + 3);
 });
@@ -101,10 +101,10 @@ test('the browser may keep a copy only while its version matches the file', asyn
   const st = statSync(join(files, 'movies/Shoot/DSCF0001.JPG'));
   const v = `${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}`;
   const url = `/api/files/preview?root=movies&p=${p('Shoot/DSCF0001.JPG')}&size=thumb`;
-  const fresh = await get('javo', `${url}&v=${v}`);
+  const fresh = await get('bob', `${url}&v=${v}`);
   assert.match(String(fresh.headers['cache-control']), /immutable/);
-  assert.match(String((await get('javo', `${url}&v=old`)).headers['cache-control']), /no-cache/);
-  assert.equal((await get('javo', url, { 'if-none-match': String(fresh.headers.etag) })).statusCode, 304);
+  assert.match(String((await get('bob', `${url}&v=old`)).headers['cache-control']), /no-cache/);
+  assert.equal((await get('bob', url, { 'if-none-match': String(fresh.headers.etag) })).statusCode, 304);
 });
 
 test('an edited photo gets new copies', async () => {
@@ -112,32 +112,32 @@ test('an edited photo gets new copies', async () => {
   await photo('movies/Shoot/DSCF0001.JPG', 1);
   const later = new Date(Date.now() + 5000);
   utimesSync(join(files, 'movies/Shoot/DSCF0001.JPG'), later, later);
-  const web = await get('javo', `/api/files/preview?root=movies&p=${p('Shoot/DSCF0001.JPG')}&size=web`);
+  const web = await get('bob', `/api/files/preview?root=movies&p=${p('Shoot/DSCF0001.JPG')}&size=web`);
   const w = await sharp(web.rawPayload).metadata();
   assert.deepEqual([w.width, w.height], [2560, 1920], 'now landscape');
   assert.equal(cacheFiles().length, before + 3);
 });
 
 test('the web copy downloads under its own name, and the download is audited', async () => {
-  const res = await get('javo', `/api/files/preview?root=movies&p=${p('Shoot/DSCF0001.JPG')}&size=web&download=1`);
+  const res = await get('bob', `/api/files/preview?root=movies&p=${p('Shoot/DSCF0001.JPG')}&size=web&download=1`);
   assert.equal(res.statusCode, 200);
   assert.match(String(res.headers['content-disposition']), /^attachment; filename="DSCF0001 \(web\)\.jpg"/);
-  assert.equal((await get('javo', `/api/files/preview?root=movies&p=${p('Shoot/DSCF0001.JPG')}&size=thumb&download=1`)).statusCode, 400);
+  assert.equal((await get('bob', `/api/files/preview?root=movies&p=${p('Shoot/DSCF0001.JPG')}&size=thumb&download=1`)).statusCode, 400);
 });
 
 test('previews follow the same access as downloads, and only photos have them', async () => {
-  assert.equal((await get('mariana', `/api/files/preview?root=movies&p=${p('Shoot/DSCF0001.JPG')}&size=thumb`)).statusCode, 404);
-  assert.equal((await get('javo', `/api/files/preview?root=movies&p=${p('Shoot/notes.txt')}&size=thumb`)).statusCode, 415);
-  assert.equal((await get('javo', `/api/files/preview?root=movies&p=${p('Shoot/DSCF0001.JPG')}&size=huge`)).statusCode, 400);
-  assert.equal((await get('javo', `/api/files/preview?root=movies&p=${p('Shoot/../../etc/passwd')}&size=thumb`)).statusCode, 400);
+  assert.equal((await get('cleo', `/api/files/preview?root=movies&p=${p('Shoot/DSCF0001.JPG')}&size=thumb`)).statusCode, 404);
+  assert.equal((await get('bob', `/api/files/preview?root=movies&p=${p('Shoot/notes.txt')}&size=thumb`)).statusCode, 415);
+  assert.equal((await get('bob', `/api/files/preview?root=movies&p=${p('Shoot/DSCF0001.JPG')}&size=huge`)).statusCode, 400);
+  assert.equal((await get('bob', `/api/files/preview?root=movies&p=${p('Shoot/../../etc/passwd')}&size=thumb`)).statusCode, 400);
 });
 
 test('a broken photo answers 422, and that answer is kept until the file changes', async () => {
   const url = `/api/files/preview?root=movies&p=${p('Shoot/broken.jpg')}&size=thumb`;
-  const res = await get('javo', url);
+  const res = await get('bob', url);
   assert.equal(res.statusCode, 422, res.body);
   assert.ok(cacheFiles().some((f) => f.endsWith('.fail')));
-  assert.equal((await get('javo', url)).statusCode, 422);
+  assert.equal((await get('bob', url)).statusCode, 422);
 });
 
 test('the cache stays under its cap, dropping the least recently used copies first', async () => {

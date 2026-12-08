@@ -1,0 +1,71 @@
+# Installs Berlina from a freshly made, signed release on clean Ubuntu 24.04 runners (amd64 and arm64) with
+# install.sh, the way a client's server gets it; runs it again (nothing may change); then signs in as the admin
+# with a second factor (tests/install/2fa.sh). The image is built here, so nothing is pulled from GHCR.
+name: install-test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the app image (type checks and tests run inside)
+        run: docker build -t berlina-app:ci app
+
+      - name: Make a signed release with a throwaway key
+        run: |
+          openssl genpkey -algorithm ed25519 -out /tmp/ci-release.pem
+          bash scripts/release.sh 0.0.0-ci berlina-app:ci /tmp/ci-release.pem /tmp/rel
+
+      - name: Prepare a drive, names and answers
+        run: |
+          sudo truncate -s 1G /var/lib/media.img
+          sudo mkfs.ext4 -q /var/lib/media.img
+          sudo mkdir -p /mnt/media /mnt/archive
+          sudo mount -o loop /var/lib/media.img /mnt/media
+          echo '127.0.0.1 berlina.example.test auth.example.test' | sudo tee -a /etc/hosts
+          head -c 24 /dev/urandom | base64 | tr -d '/+=' | sudo tee /root/admin.pw >/dev/null
+          sudo tee /root/answers.env >/dev/null <<'EOF'
+          DOMAIN=example.test
+          EXPOSURE=private
+          TIMEZONE=UTC
+          ADMIN_USER=tester
+          ADMIN_NAME=CI Admin
+          ADMIN_EMAIL=tester@example.test
+          ADMIN_PASSWORD_FILE=/root/admin.pw
+          DRIVES=media|Media|/mnt/media|rw;archive|Archive|/mnt/archive|ro
+          EOF
+
+      - name: Install with one command
+        run: curl -fsSL file:///tmp/rel/install.sh | sudo BERLINA_RELEASE_URL=file:///tmp/rel sh -s -- --answers /root/answers.env
+
+      - name: "Run it again: nothing may change"
+        run: |
+          snap() { sudo docker ps -a --format '{{.Names}} {{.ID}}' | sort; sudo sha256sum /opt/berlina/compose.override.yaml /opt/berlina/authelia/generated/configuration.yml /etc/berlina/berlina.yaml; sudo find /var/lib/berlina/secrets -type f -exec sha256sum {} + | sort; }
+          snap >/tmp/before
+          sudo berlina install
+          snap >/tmp/after
+          diff /tmp/before /tmp/after
+
+      - name: Sign in with two factors
+        run: sudo bash tests/install/2fa.sh tester /root/admin.pw
+
+      - name: Logs on failure
+        if: failure()
+        run: |
+          sudo tail -100 /var/lib/berlina/logs/install-*.log || true
+          cd /opt/berlina && sudo docker compose logs --tail 50 || true

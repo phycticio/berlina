@@ -20,13 +20,22 @@ Berlina is the home server's portal and single sign-on (SSO). Steps 1–4 of [PL
 
 ## Settings (`berlina.yaml`)
 
-Everything about *this* server (its ssh name, folders, drives, the preview cache and where the other apps live) is in `berlina.yaml`, which is not in git. `berlina.example.yaml` lists every key with an explanation; copy it to start.
+Everything about *this* server is in `berlina.yaml`, which is not in git: its ssh name and folders, its platform, Berlina's address and sign-in addresses (`site`), mail, the proxy in front, the groups, drives, the preview cache, the launcher's apps, Authelia's rules and OIDC clients for the other apps (`sso`), music app passwords, and where the other apps live. `berlina.example.yaml` lists every key with an explanation; copy it to start. Since 2026-12-08 nothing in the code or in `compose.yaml` names this server's domains (PLAN-product.md, phase 1).
 
-- `scripts/config.mjs` (Node, on the Mac) checks the file and writes two generated files, also not in git:
-  - `compose.override.yaml`: the host folders mounted into the containers (each drive at `/files/<id>`, read-only unless `writable: true`; the secrets; the host status; the preview cache; Charlie's Elements policy) and `BERLINA_DRIVES`, the drive list the app reads. Docker Compose merges it with `compose.yaml` on its own.
+- `scripts/config.mjs` (Node, on the Mac) checks the file and writes three generated files, also not in git:
+  - `compose.override.yaml`: the addresses, drives (`BERLINA_DRIVES`, each at `/files/<id>`, read-only unless `writable: true`), groups (`BERLINA_GROUPS`), launcher apps (`BERLINA_APPS`), mail and music settings, the secrets, the host status, the preview cache, Charlie's Elements policy, NPM's logs (with `proxy.type: npm`), Authelia's time zone and the socket proxy's Docker group. Docker Compose merges it with `compose.yaml` on its own.
+  - `authelia/generated/configuration.yml`: `authelia/configuration.template.yml` filled in with the sign-in cookies, the mail notifier (or a file, without `mail`), `sso.access_rules` plus a final deny, and Berlina's OIDC client plus `sso.oidc_clients`. Edit the template for what every Berlina shares, and `berlina.yaml` for this server.
   - `.config.env`: the same settings for the shell scripts, which load it through `scripts/lib/config.sh` and stop with a message when a setting they need is empty.
-- `scripts/deploy.sh` runs it first and copies all three files to the server. After changing `berlina.yaml`, deploy again.
+- `scripts/deploy.sh` runs it first and copies the generated files to the server. After changing `berlina.yaml`, deploy again.
 - In these docs, `<project_dir>` and `<control_dir>` mean `server.project_dir` and `server.control_dir`, and `<apps.npm>` and the like mean the folders under `apps`.
+
+## Installing on a new server (phase 3, 2026-12-08)
+
+On Ubuntu 24.04, once releases are published: `curl -fsSL https://berlina.mody.cloud/install.sh | sudo sh` (questions) or `… | sudo sh -s -- --answers answers.env` (see `answers.example.env`). Then `sudo berlina code` shows the verification code for setting up the second factor when no mail is set up, and `sudo berlina install` again repairs or applies changed settings. A release is made with `scripts/release.sh`. Details: PLAN-product.md → Phase 3 as built.
+
+## Running on Linux with Caddy (phase 2, 2026-12-08)
+
+`server.platform: linux` and `proxy.type: caddy` in `berlina.yaml` (see `berlina.example.yaml` and PLAN-product.md → Phase 2 as built). On the server, as root: `bash scripts/gen-secrets.sh`, `bash scripts/install-host-jobs.sh`, `bash scripts/drive-marker.sh`, `docker compose up -d app`, `bash scripts/create-admin.sh` (Authelia won't start before there is a user), then `docker compose up -d`. The one-script installer (phase 3) will do these steps.
 
 ## How login works
 
@@ -252,6 +261,16 @@ A **share link** is a virtual folder: it holds references to files and folders (
 - Free space comes from `df`. Node's `statfs` uses the Mac's 1 MB I/O size instead of the 8 KB block size on these shares, which made Movies look 128 times bigger.
 - Every change is in the activity log (`file.*`, `sharing.update`): uploads, edits, new folders, renames, moves, copies, trash, restores and deletes. Downloads are logged too (not previews or video seeking).
 - `.berlina-trash` and `.berlina-uploads` hold empty `.ignore` and `.ndignore` files (Jellyfin and Navidrome skip such folders) and are in `exclude_root` of Charlie's Elements scanner (`<apps.charlie_control>/elements/config.json`, backup `config.json.before-berlina-files`). Charlie's scanner holds a scan that would delete more than 2% (at least 1,000 files) until it is run with `--allow-mass-delete`, so trashing a very large Elements folder can need that.
+
+## Bookmarks (everyone)
+
+The **Bookmarks** page (`/bookmarks`, `server/bookmarks.ts`, `server/pageInfo.ts`) keeps each person's links, shown as cards like the Apps page.
+
+- **Add bookmark** opens a form with URL, Title, Description and *Share with everyone in Berlina*. Once a URL is pasted, Berlina reads the page and fills an empty title and description (from `<title>` and the SEO `description` meta, with `og:`/`twitter:` as fallbacks). Whatever the person types wins. An empty title on save becomes the page title, or else the host name.
+- **Who sees what:** a bookmark is private to its owner unless shared. Shared ones appear for everyone under *Shared by others*, with the owner's name. The owner edits or deletes their own (⋯ on the card). Admins can also change or delete shared ones, but never see anyone's private bookmarks. Up to 500 per person. Changes go to the activity log (`bookmark.create`, `bookmark.update`, `bookmark.delete`).
+- **Favicon:** the server fetches the page's icons (best size first, then `/favicon.ico`). It turns the first readable one (PNG, JPEG, GIF, WebP, SVG or ICO) into a 64×64 PNG, stored in SQLite (`bookmarks.icon`) and served from `/api/bookmarks/<id>/icon`. No site's SVG or HTML reaches the browser, and the CSP stays `img-src 'self'`. No icon means a letter tile. A changed URL fetches a new icon.
+- **Public sites only:** any signed-in person can make Berlina fetch a URL, so the fetch refuses loopback, LAN, Docker, link-local and other special addresses. It checks the address actually connected to (a DNS lookup hook, so DNS rebinding can't swap it) and checks again on every redirect. It also refuses `localhost`, `*.local`, `*.internal` and single-label names. LAN bookmarks (router, `home.local`) can still be saved, with a typed description and a letter tile. Limits: 8 s, 5 redirects, 1 MB of HTML, 512 KB per icon, 30 lookups a minute per person. The modal's lookup and the save share a 10-minute cache.
+- Our own SSO-protected sites (`*.mody.cloud` behind forward-auth) are fetched without a session, so they may come back with the Authelia login title. Type a title for those.
 
 ## Single sign-on: apps (step 5)
 

@@ -8,3 +8,6 @@ PRIVATE.md
 berlina.yaml
 compose.override.yaml
 .config.env
+authelia/generated/
+caddy/generated/
+release.env

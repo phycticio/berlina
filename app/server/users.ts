@@ -5,13 +5,21 @@ import { db } from './db.ts';
 import { hashPassword, passwordProblem } from './passwords.ts';
 
 /**
- * admins: everything, with 2FA. family: the home apps.
- * App-only groups (no drives, nothing else; combine them): charlie = Charlie, jellyfin = Jellyfin,
- * navidrome = Navidrome (music).
- * money-write = Ghostfolio and Firefly III (second factor) and Berlina's Money page; money-read = the Money page only.
+ * Every install has two groups: admins (everything, with 2FA) and family (the apps and folders they are given).
+ * The others come from `groups` in berlina.yaml (BERLINA_GROUPS, a comma-separated list), usually one per app
+ * (app-only groups: no drives, nothing else; combine them). Authelia's rules in berlina.yaml decide what each
+ * group opens.
  */
-export const GROUPS = ['admins', 'family', 'charlie', 'jellyfin', 'navidrome', 'converter-read', 'converter-write', 'money-read', 'money-write'] as const;
-export type Group = (typeof GROUPS)[number];
+export const CORE_GROUPS = ['admins', 'family'] as const;
+export type Group = string;
+
+const GROUP_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+
+/** The groups people can be put in: the core ones, then berlina.yaml's, in that order. Read on each call. */
+export function knownGroups(): Group[] {
+  const extra = (process.env.BERLINA_GROUPS ?? '').split(',').map((g) => g.trim()).filter((g) => GROUP_NAME.test(g));
+  return [...new Set<Group>([...CORE_GROUPS, ...extra])];
+}
 
 export interface User {
   username: string;
@@ -65,7 +73,8 @@ function toUser(r: UserRow): User {
 function cleanGroups(groups: unknown): Group[] {
   if (!Array.isArray(groups)) throw new UserError('Groups must be a list.');
   const out = [...new Set(groups)];
-  for (const g of out) if (!GROUPS.includes(g as Group)) throw new UserError(`Unknown group "${String(g)}".`);
+  const known = knownGroups();
+  for (const g of out) if (!known.includes(g as Group)) throw new UserError(`Unknown group "${String(g)}".`);
   return out as Group[];
 }
 

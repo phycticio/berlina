@@ -123,6 +123,20 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE sessions ADD COLUMN auth_at INTEGER;          -- when the person last signed in at the login service
    ALTER TABLE login_states ADD COLUMN reauth INTEGER NOT NULL DEFAULT 0;  -- 1 = the login service must ask again
    UPDATE sessions SET expires_at = created_at + 315360000000;               -- open sessions get the new, long life`,
+  // 2026-12-05: bookmarks (bookmarks.ts), private to their owner unless shared with everyone
+  `CREATE TABLE bookmarks (
+     id          TEXT PRIMARY KEY,
+     owner       TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+     title       TEXT NOT NULL,
+     url         TEXT NOT NULL,                 -- http(s) only
+     description TEXT NOT NULL DEFAULT '',
+     shared      INTEGER NOT NULL DEFAULT 0,    -- 1 = everyone sees it
+     icon        BLOB,                          -- 64x64 PNG made by Berlina from the site's favicon; NULL = a letter
+     created_at  INTEGER NOT NULL,
+     updated_at  INTEGER NOT NULL
+   );
+   CREATE INDEX bookmarks_owner ON bookmarks(owner);
+   CREATE INDEX bookmarks_shared ON bookmarks(shared) WHERE shared = 1;`,
 ];
 
 export function openDb(path = config.dbPath): DatabaseSync {

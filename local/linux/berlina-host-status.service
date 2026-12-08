@@ -1,0 +1,19 @@
+# Berlina: writes drive and host status for the Server page (local/host-status-linux.py). Read-only.
+# Installed by scripts/install-host-jobs.sh, which fills in the settings from berlina.yaml.
+[Unit]
+Description=Berlina host status
+After=local-fs.target
+
+[Service]
+Type=oneshot
+# root, so smartctl can read each drive's health; everything else the script reads is public.
+ExecStart=/usr/bin/python3 -I __CONTROL__/bin/host-status-linux.py --out __CONTROL__/status/host.json --expect "__EXPECT__" --jellyfin-status "__JELLYFIN_STATUS__"
+Nice=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=__CONTROL__/status
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes

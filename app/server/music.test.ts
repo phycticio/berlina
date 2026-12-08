@@ -70,13 +70,15 @@ before(async () => {
   process.env.BERLINA_NAVIDROME_ADMIN_PASSWORD_FILE = secret;
   writeFileSync(secret, 'the-admin-secret\n');
 
+  process.env.BERLINA_GROUPS = 'charlie,jellyfin,navidrome';
+  process.env.BERLINA_MUSIC_GROUPS = 'admins,family,navidrome';
   useDb(openDb(':memory:'));
-  await createUser({ username: 'javo', displayName: 'Javo', email: 'j@example.com', groups: ['admins'], password: 'a good long password' });
-  await createUser({ username: 'mariana', displayName: 'Mariana', email: 'm@example.com', groups: ['family'], password: 'a good long password' });
-  await createUser({ username: 'dafne', displayName: 'Dafne', email: 'd@example.com', groups: ['navidrome'], password: 'a good long password' });
-  await createUser({ username: 'rafa', displayName: 'Rafa', email: 'r@example.com', groups: ['charlie'], password: 'a good long password' });
-  nd.users.push({ id: 'nd-mariana', userName: 'mariana', name: 'Mariana', email: 'm@x', isAdmin: false, libraries: [{ id: 1 }], password: 'old' });
-  nd.users.push({ id: 'nd-javo', userName: 'javo', name: 'Javo', email: 'j@x', isAdmin: true, libraries: [{ id: 1 }], password: 'old' });
+  await createUser({ username: 'bob', displayName: 'Bob', email: 'j@example.com', groups: ['admins'], password: 'a good long password' });
+  await createUser({ username: 'cleo', displayName: 'Cleo', email: 'm@example.com', groups: ['family'], password: 'a good long password' });
+  await createUser({ username: 'ada', displayName: 'Ada', email: 'd@example.com', groups: ['navidrome'], password: 'a good long password' });
+  await createUser({ username: 'dora', displayName: 'Dora', email: 'r@example.com', groups: ['charlie'], password: 'a good long password' });
+  nd.users.push({ id: 'nd-cleo', userName: 'cleo', name: 'Cleo', email: 'm@x', isAdmin: false, libraries: [{ id: 1 }], password: 'old' });
+  nd.users.push({ id: 'nd-bob', userName: 'bob', name: 'Bob', email: 'j@x', isAdmin: true, libraries: [{ id: 1 }], password: 'old' });
   app = await buildServer();
 });
 
@@ -98,15 +100,15 @@ test('music app passwords are easy to type and never repeat', () => {
 });
 
 test('a person makes their own music app password; Navidrome gets it, Berlina keeps nothing', async () => {
-  const info = await app.inject({ method: 'GET', url: '/api/me/music', headers: as('mariana') });
-  assert.deepEqual(info.json(), { available: true, configured: true, server: 'https://music.example', username: 'mariana' });
+  const info = await app.inject({ method: 'GET', url: '/api/me/music', headers: as('cleo') });
+  assert.deepEqual(info.json(), { available: true, configured: true, server: 'https://music.example', username: 'cleo' });
 
-  const res = await app.inject({ method: 'POST', url: '/api/me/music-password', headers: as('mariana') });
+  const res = await app.inject({ method: 'POST', url: '/api/me/music-password', headers: as('cleo') });
   assert.equal(res.statusCode, 200, res.body);
   const { password, server: srv, username } = res.json() as { password: string; server: string; username: string };
-  assert.equal(username, 'mariana');
+  assert.equal(username, 'cleo');
   assert.equal(srv, 'https://music.example');
-  const m = nd.users.find((u) => u.userName === 'mariana')!;
+  const m = nd.users.find((u) => u.userName === 'cleo')!;
   assert.equal(m.password, password);
   assert.deepEqual(m.libraries, [{ id: 1 }], 'the rest of the account is sent back unchanged');
   assert.equal(m.isAdmin, false);
@@ -117,51 +119,51 @@ test('a person makes their own music app password; Navidrome gets it, Berlina ke
 });
 
 test('someone Navidrome doesn’t know yet gets an account', async () => {
-  const res = await app.inject({ method: 'POST', url: '/api/me/music-password', headers: as('dafne') });
+  const res = await app.inject({ method: 'POST', url: '/api/me/music-password', headers: as('ada') });
   assert.equal(res.statusCode, 200, res.body);
-  const d = nd.users.find((u) => u.userName === 'dafne')!;
+  const d = nd.users.find((u) => u.userName === 'ada')!;
   assert.equal(d.password, res.json().password);
   assert.equal(d.isAdmin, false);
 });
 
 test('people without music access get nothing', async () => {
-  assert.equal((await app.inject({ method: 'GET', url: '/api/me/music', headers: as('rafa') })).json().available, false);
-  assert.equal((await app.inject({ method: 'POST', url: '/api/me/music-password', headers: as('rafa') })).statusCode, 403);
-  assert.ok(!nd.users.some((u) => u.userName === 'rafa'));
+  assert.equal((await app.inject({ method: 'GET', url: '/api/me/music', headers: as('dora') })).json().available, false);
+  assert.equal((await app.inject({ method: 'POST', url: '/api/me/music-password', headers: as('dora') })).statusCode, 403);
+  assert.ok(!nd.users.some((u) => u.userName === 'dora'));
 });
 
 test('an expired Navidrome session is renewed once', async () => {
   resetMusicSession();
-  await app.inject({ method: 'POST', url: '/api/me/music-password', headers: as('mariana') }); // signs in
+  await app.inject({ method: 'POST', url: '/api/me/music-password', headers: as('cleo') }); // signs in
   nd.expireNext = true;
   nd.calls.length = 0;
-  const res = await app.inject({ method: 'POST', url: '/api/me/music-password', headers: as('mariana') });
+  const res = await app.inject({ method: 'POST', url: '/api/me/music-password', headers: as('cleo') });
   assert.equal(res.statusCode, 200, res.body);
   assert.ok(nd.calls.includes('POST /auth/login'), nd.calls.join(', '));
 });
 
 test('admins can make one for someone, after confirming who they are', async () => {
-  const stale = await app.inject({ method: 'POST', url: '/api/users/mariana/music-password', headers: as('javo', Date.now() - 13 * 3600_000) });
+  const stale = await app.inject({ method: 'POST', url: '/api/users/cleo/music-password', headers: as('bob', Date.now() - 13 * 3600_000) });
   assert.equal(stale.json().reauth, true);
-  const ok = await app.inject({ method: 'POST', url: '/api/users/mariana/music-password', headers: as('javo') });
+  const ok = await app.inject({ method: 'POST', url: '/api/users/cleo/music-password', headers: as('bob') });
   assert.equal(ok.statusCode, 200, ok.body);
-  assert.equal(nd.users.find((u) => u.userName === 'mariana')!.password, ok.json().password);
-  assert.equal((await app.inject({ method: 'POST', url: '/api/users/rafa/music-password', headers: as('javo') })).statusCode, 400);
+  assert.equal(nd.users.find((u) => u.userName === 'cleo')!.password, ok.json().password);
+  assert.equal((await app.inject({ method: 'POST', url: '/api/users/dora/music-password', headers: as('bob') })).statusCode, 400);
 });
 
 test('disabling someone makes their music app password stop working', async () => {
-  const before = nd.users.find((u) => u.userName === 'mariana')!.password;
-  const res = await app.inject({ method: 'PATCH', url: '/api/users/mariana', headers: as('javo'), payload: { disabled: true } });
+  const before = nd.users.find((u) => u.userName === 'cleo')!.password;
+  const res = await app.inject({ method: 'PATCH', url: '/api/users/cleo', headers: as('bob'), payload: { disabled: true } });
   assert.equal(res.statusCode, 200, res.body);
-  for (let i = 0; i < 50 && nd.users.find((u) => u.userName === 'mariana')!.password === before; i++) await new Promise((r) => setTimeout(r, 20));
-  assert.notEqual(nd.users.find((u) => u.userName === 'mariana')!.password, before);
+  for (let i = 0; i < 50 && nd.users.find((u) => u.userName === 'cleo')!.password === before; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.notEqual(nd.users.find((u) => u.userName === 'cleo')!.password, before);
 });
 
 test('without the admin password file it says it isn’t set up', async () => {
   rmSync(secret);
   resetMusicSession();
-  assert.equal((await app.inject({ method: 'GET', url: '/api/me/music', headers: as('dafne') })).json().configured, false);
-  const res = await app.inject({ method: 'POST', url: '/api/me/music-password', headers: as('dafne') });
+  assert.equal((await app.inject({ method: 'GET', url: '/api/me/music', headers: as('ada') })).json().configured, false);
+  const res = await app.inject({ method: 'POST', url: '/api/me/music-password', headers: as('ada') });
   assert.equal(res.statusCode, 503);
   writeFileSync(secret, 'the-admin-secret\n');
 });

@@ -1,0 +1,90 @@
+# Authelia for Berlina: the TEMPLATE. scripts/config.mjs fills it in from berlina.yaml and writes
+# authelia/generated/configuration.yml (not in git), which compose.yaml mounts. Edit this file for what every
+# Berlina shares, and berlina.yaml (site, mail, sso) for what belongs to one server.
+#
+# Lines that are only "#=NAME" are replaced by config.mjs (at their indentation):
+#   ACCESS_RULES     sso.access_rules from berlina.yaml, then a final deny for every sign-in domain
+#   COOKIES          one per site.sign_in entry (forward-auth cookies only work inside one domain)
+#   NOTIFIER         SMTP when berlina.yaml has mail, otherwise a file that admins read on Berlina's People page
+#   OIDC_POLICIES    sso.oidc_policies
+#   OIDC_CLIENTS     Berlina's own client, then sso.oidc_clients
+#
+# The generated file is rendered by Authelia with X_AUTHELIA_CONFIG_FILTERS=template: the template expressions
+# in it are filled in at start-up from files in /secrets. Never write double curly braces in a comment here;
+# the template filter parses comments too.
+# Users come from Berlina: it writes /users/users_database.yml. Don't edit that file by hand.
+theme: auto
+
+server:
+  address: tcp://:9091/
+
+log:
+  level: info
+
+totp:
+  issuer: Berlina
+  period: 30
+  digits: 6
+
+webauthn:
+  display_name: Berlina
+  enable_passkey_login: true
+
+authentication_backend:
+  refresh_interval: 1m          # disabled users and group changes take effect within a minute
+  password_reset:
+    disable: true               # passwords are managed in Berlina
+  password_change:
+    disable: true
+  file:
+    path: /users/users_database.yml
+    watch: true
+    search:
+      email: true               # log in with the email address as well as the username
+      case_insensitive: true
+    password:
+      algorithm: argon2
+
+access_control:
+  # Forward-auth rules for the apps behind Berlina's login (sso.access_rules in berlina.yaml) come first; the
+  # first matching rule wins, and anything else on the sign-in domains is denied.
+  default_policy: deny
+  rules:
+    #=ACCESS_RULES
+
+session:
+  inactivity: 2h
+  expiration: 12h
+  remember_me: 1y              # "Remember me" starts ticked (Berlina's theme.js); 2026-12-04
+  cookies:
+    #=COOKIES
+
+regulation:
+  max_retries: 5
+  find_time: 10m
+  ban_time: 30m
+
+storage:
+  local:
+    path: /config/data/db.sqlite3
+
+notifier:
+  #=NOTIFIER
+
+identity_providers:
+  oidc:
+    jwks:
+      - key_id: berlina-rs256
+        algorithm: RS256
+        use: sig
+        key: {{ secret "/secrets/oidc-jwks-rsa.pem" | mindent 10 "|" | msquote }}
+    authorization_policies:
+      # Admins always need a second factor. Everyone else may log in with a password only.
+      admins_2fa:
+        default_policy: one_factor
+        rules:
+          - policy: two_factor
+            subject: group:admins
+      #=OIDC_POLICIES
+    clients:
+      #=OIDC_CLIENTS

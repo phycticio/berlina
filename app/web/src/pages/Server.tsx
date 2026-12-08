@@ -17,15 +17,19 @@ interface Volume {
   free: number;
   used_percent: number | null;
   in_colima: string | null;
+  writable?: boolean | null;
 }
 
 interface HostView {
+  platform?: 'macos' | 'linux';
   status: {
+    platform?: 'macos' | 'linux';
     generated_at: string;
     host: {
       name: string;
       model: string | null;
       macos: string | null;
+      os?: string | null;
       cpus: number;
       uptime_seconds: number | null;
       load: number[];
@@ -86,6 +90,8 @@ export function Server() {
   usePoll(load, 30_000);
 
   const s = view?.status;
+  const mac = (s?.platform ?? view?.platform) !== 'linux';
+  const machine = mac ? 'Mac' : 'server';
   return (
     <>
       <div className="title-row">
@@ -95,7 +101,7 @@ export function Server() {
         </button>
       </div>
       <p className="muted lead">
-        Drives and the Mac itself{s ? `, as of ${ago(Date.parse(s.generated_at))}` : ''}. A job on the Mac checks every 5 minutes.
+        Drives and the {machine} itself{s ? `, as of ${ago(Date.parse(s.generated_at))}` : ''}. A job on the {machine} checks every 5 minutes.
       </p>
       {error && <p className="error">{error}</p>}
       {!view && !error && <p className="muted">Loading…</p>}
@@ -135,9 +141,17 @@ export function Server() {
                   <dt>Format</dt>
                   <dd>{v.filesystem ?? '—'}</dd>
                   <dt>Health</dt>
-                  <dd>{v.smart === 'Verified' ? 'SMART verified' : v.smart === 'Not Supported' ? 'Not reported over USB' : (v.smart ?? '—')}</dd>
+                  <dd>{v.smart === 'Verified' ? 'SMART verified' : v.smart === 'Not Supported' ? (mac ? 'Not reported over USB' : 'Not reported by the drive') : (v.smart ?? '—')}</dd>
                   <dt>Access</dt>
-                  <dd>{v.in_colima ? COLIMA_ACCESS[v.in_colima] ?? v.in_colima : 'Not visible to Docker'}</dd>
+                  <dd>
+                    {mac
+                      ? v.in_colima
+                        ? COLIMA_ACCESS[v.in_colima] ?? v.in_colima
+                        : 'Not visible to Docker'
+                      : v.writable === false
+                        ? 'Read-only'
+                        : 'Read and write'}
+                  </dd>
                 </dl>
               </article>
             ))}
@@ -156,9 +170,9 @@ export function Server() {
             <article className="card">
               <h2>{s.host.name}</h2>
               <dl className="facts small">
-                <dt>macOS</dt>
+                <dt>{mac ? 'macOS' : 'System'}</dt>
                 <dd>
-                  {s.host.macos} {s.host.model && <span className="muted">· {s.host.model}</span>}
+                  {mac ? s.host.macos : s.host.os ?? '—'} {s.host.model && <span className="muted">· {s.host.model}</span>}
                 </dd>
                 <dt>Up for</dt>
                 <dd>{duration(s.host.uptime_seconds)}</dd>
@@ -189,11 +203,11 @@ export function Server() {
             </article>
 
             <article className="card">
-              <h2>Docker (Colima)</h2>
+              <h2>{mac ? 'Docker (Colima)' : 'Docker'}</h2>
               <dl className="facts small">
                 <dt>Status</dt>
-                <dd>{s.colima ? s.colima.status : 'unknown'}</dd>
-                {s.colima && (
+                <dd>{mac ? (s.colima ? s.colima.status : 'unknown') : 'Running'}</dd>
+                {mac && s.colima && (
                   <>
                     <dt>VM size</dt>
                     <dd>
@@ -204,12 +218,13 @@ export function Server() {
               </dl>
               {view.vmDisk && (
                 <>
-                  <h3>VM disk</h3>
-                  <Usage used={view.vmDisk.used} size={view.vmDisk.size} label="Colima VM disk usage" />
+                  <h3>{mac ? 'VM disk' : 'Disk'}</h3>
+                  <Usage used={view.vmDisk.used} size={view.vmDisk.size} label={mac ? 'Colima VM disk usage' : "Docker's disk usage"} />
                 </>
               )}
             </article>
 
+            {s.jellyfin && (
             <article className="card">
               <h2>Jellyfin</h2>
               {s.jellyfin ? (
@@ -231,9 +246,10 @@ export function Server() {
                 <p className="muted small">No status from Charlie's Jellyfin job.</p>
               )}
             </article>
+            )}
           </div>
 
-          <h2 className="section-title">Background jobs on the Mac</h2>
+          <h2 className="section-title">Background jobs on the {machine}</h2>
           <div className="table-wrap">
             <table>
               <thead>

@@ -76,15 +76,21 @@ export function getRoot(id: unknown): Root {
 }
 
 /**
- * In production every drive must be a virtiofs share from the Mac (statfs reports FUSE, 0x65735546). If a
- * drive was unplugged when Colima started, Docker binds an empty folder on the VM disk instead; Berlina then
- * treats the drive as not connected rather than writing uploads into the VM.
+ * Whether a drive's folder is really the drive, not the empty folder left when it isn't mounted. Berlina then
+ * treats the drive as not connected rather than writing uploads onto the system disk.
+ * - On a Mac (BERLINA_DRIVE_FS_TYPE), every drive is a virtiofs share (statfs reports FUSE, 0x65735546). If a
+ *   drive was unplugged when Colima started, Docker binds an empty folder on the VM disk instead.
+ * - On Linux (BERLINA_DRIVE_MARKER), the drive's top folder holds a marker file (`.berlina-drive`, made when the
+ *   drive is added); an unmounted mount point is an empty folder without it. Names starting with .berlina- are
+ *   hidden in the file manager.
  */
 export function isRealDrive(dir: string): boolean {
-  const required = process.env.BERLINA_DRIVE_FS_TYPE;
-  if (!required) return true;
+  const fsType = process.env.BERLINA_DRIVE_FS_TYPE;
+  const marker = process.env.BERLINA_DRIVE_MARKER;
   try {
-    return statfsSync(dir).type === Number(required);
+    if (fsType && statfsSync(dir).type !== Number(fsType)) return false;
+    if (marker && !statSync(join(dir, marker)).isFile()) return false;
+    return true;
   } catch {
     return false;
   }

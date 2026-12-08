@@ -1,4 +1,4 @@
-// Docker volumes (size, who mounts them, unused ones) and the Mac folders mounted into containers.
+// Docker volumes (size, who mounts them, unused ones) and the Server folders mounted into containers.
 import { useCallback, useMemo, useState } from 'react';
 import { api } from '../api';
 import { usePoll } from '../components';
@@ -59,7 +59,7 @@ export function Volumes() {
         </button>
       </div>
       <p className="muted lead">
-        Where containers keep their data: Docker volumes (on the Colima disk) and folders of the Mac mounted into them. Sizes are measured every 5 minutes
+        Where containers keep their data: Docker volumes (on Docker's disk) and folders of the server mounted into them. Sizes are measured every 5 minutes
         {data ? ` (last ${ago(data.at)})` : ''}.
       </p>
       {error && <p className="error">{error}</p>}
@@ -77,7 +77,7 @@ export function Volumes() {
             </button>
             <div className="stat">
               <span className="stat-value">{data.binds.length}</span>
-              <span className="stat-label">Mac folders mounted into containers</span>
+              <span className="stat-label">Server folders mounted into containers</span>
             </div>
           </div>
           <div className="toolbar">
@@ -132,7 +132,7 @@ export function Volumes() {
 
           {!unusedOnly && (
             <>
-              <h2 className="section-title">Mac folders mounted into containers</h2>
+              <h2 className="section-title">Server folders mounted into containers</h2>
               <div className="table-wrap">
                 <table>
                   <thead>

@@ -5,7 +5,7 @@ export interface HomeApp {
   name: string;
   url: string;
   description: string;
-  /** Who sees the app in the launcher. Per-app grants come with the SSO rollout. */
+  /** Who sees the app in the launcher. */
   groups: Group[];
   /** True once the app logs in through Berlina's SSO. */
   sso: boolean;
@@ -13,20 +13,32 @@ export interface HomeApp {
   sameTab?: boolean;
 }
 
-export const APPS: HomeApp[] = [
-  { id: 'jellyfin', name: 'Jellyfin', url: 'https://video.mody.cloud', description: 'Films and TV shows', groups: ['admins', 'family', 'jellyfin'], sso: true },
-  { id: 'navidrome', name: 'Navidrome', url: 'https://music.mody.cloud', description: 'Music library and playlists', groups: ['admins', 'family', 'navidrome'], sso: true },
-  { id: 'immich', name: 'Immich', url: 'https://photos.mody.cloud', description: 'Photos and videos', groups: ['admins', 'family'], sso: true },
-  { id: 'charlie', name: 'Charlie', url: 'https://charlie.mody.cloud', description: 'Agents for the server, sites, books and the Elements drive', groups: ['admins', 'family', 'charlie'], sso: true },
-  { id: 'kuma', name: 'Uptime Kuma', url: 'https://monitor.mody.cloud', description: 'Uptime monitors and alerts', groups: ['admins'], sso: true },
-  { id: 'npm', name: 'Nginx Proxy Manager', url: 'https://npm.mody.cloud', description: 'Domains, proxy hosts and certificates', groups: ['admins'], sso: false },
-  { id: 'converter', name: 'Converter', url: 'https://converter.mody.es', description: 'Beatport and YouTube playlists to tagged MP3s', groups: ['admins', 'converter-read', 'converter-write'], sso: true, sameTab: true },
-  { id: 'akaunting', name: 'Akaunting', url: 'https://crm.mody.es', description: 'Cuentas del hogar (antiguo: migrado a Money el 2026-12-03)', groups: ['admins'], sso: false },
-  // Money (PLAN-money.md): Berlina's login, then the app's own household login.
-  { id: 'ghostfolio', name: 'Investments', url: 'https://investments.mody.es', description: 'Funds and portfolio (Ghostfolio)', groups: ['admins', 'money-write'], sso: true },
-  { id: 'firefly', name: 'Money', url: 'https://money.mody.es', description: 'Accounts, spending and projects (Firefly III)', groups: ['admins', 'money-write'], sso: true },
-];
+/**
+ * The launcher's apps: `launcher` in berlina.yaml, which scripts/config.mjs checks and passes as BERLINA_APPS
+ * (JSON). Read on each call; an unreadable value gives an empty launcher rather than a broken page.
+ */
+export function homeApps(): HomeApp[] {
+  try {
+    const raw: unknown = JSON.parse(process.env.BERLINA_APPS ?? '[]');
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(
+      (a): a is HomeApp =>
+        !!a && typeof a.id === 'string' && typeof a.name === 'string' && typeof a.url === 'string' && /^https?:\/\//.test(a.url) &&
+        Array.isArray(a.groups) && a.groups.every((g: unknown) => typeof g === 'string'),
+    ).map((a) => ({
+      id: a.id,
+      name: a.name,
+      url: a.url,
+      description: typeof a.description === 'string' ? a.description : '',
+      groups: a.groups,
+      sso: a.sso === true,
+      ...(a.sameTab === true ? { sameTab: true } : {}),
+    }));
+  } catch {
+    return [];
+  }
+}
 
 export function appsFor(groups: Group[]): HomeApp[] {
-  return APPS.filter((a) => a.groups.some((g) => groups.includes(g)));
+  return homeApps().filter((a) => a.groups.some((g) => groups.includes(g)));
 }

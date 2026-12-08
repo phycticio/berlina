@@ -186,6 +186,7 @@ Every forward-auth host gets the same NPM "Advanced" snippet (`auth_request` to 
 | 6 | **Ops**: Kuma monitors for Berlina and Authelia, a backup of the SQLite database and Authelia's storage (add to `backup.sh`), README, and a link from Charlie | Ops checklist done |
 | 7 | **Container monitoring** (Portainer / Docker Desktop read features, history, NPM access logs). Plan: [PLAN-containers.md](PLAN-containers.md) | See that plan's steps |
 | 8 | **Money**: Ghostfolio (funds) and Firefly III (accounts, spending, projects) behind Berlina's login, and a Money page with charts and forecasts. Plan: [PLAN-money.md](PLAN-money.md) (written 2026-12-03) | See that plan's steps |
+| 9 | **Product**: open source, installed with one script, sold as a consultancy (installation, migration, upkeep). Plan: [PLAN-product.md](PLAN-product.md) (written 2026-12-08) | See that plan's phases |
 
 ## Code and deployment
 

@@ -27,7 +27,7 @@ If you did not initiate the process your credentials may have been compromised a
 
 To revoke the code, click the link below:
 
-https://auth.mody.es/revoke/one-time-code?id=LJXwVq1gQxGRwLuKGRQjXw
+https://auth.example.com/revoke/one-time-code?id=LJXwVq1gQxGRwLuKGRQjXw
 
 ----------------------------------------
 

@@ -1,0 +1,495 @@
+#!/bin/bash
+# berlina: installs and looks after Berlina on this server (Ubuntu 24.04). install.sh puts the release in
+# /opt/berlina and runs `berlina install`; running it again repairs and changes nothing that is already right.
+#
+#   sudo berlina install [--answers FILE] [--image-tar FILE] [--lang es|en] [--skip-dns-check]
+#   sudo berlina status
+#   sudo berlina code        the latest one-time code Authelia sent (to set up a passkey or an app without email)
+#   sudo berlina preflight   only the checks, changes nothing
+#
+# Where things are:
+#   /opt/berlina                 this release's code and the files generated from the settings
+#   /etc/berlina/berlina.yaml    the settings (made by the wizard; edit and run `berlina install` again)
+#   /var/lib/berlina             secrets/, status/, logs/, bin/, previews/ (the control folder)
+# Passwords are read from the terminal or from files; they never appear in arguments, logs or the settings.
+set -euo pipefail
+umask 022
+
+CODE="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+ETC=/etc/berlina
+SETTINGS="$ETC/berlina.yaml"
+CONTROL=/var/lib/berlina
+RELEASE_ENV="$CODE/release.env"
+UI_LANG=${BERLINA_LANG:-}
+ANSWERS=""
+IMAGE_TAR=""
+SKIP_DNS=0
+TTY=/dev/tty
+
+# ---------------------------------------------------------------- output (Spanish or English)
+
+if [ -z "$UI_LANG" ]; then case "${LANG:-}" in es*) UI_LANG=es ;; *) UI_LANG=en ;; esac; fi
+t() { if [ "$UI_LANG" = es ]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
+if [ -t 1 ]; then B=$'\e[1m'; G=$'\e[32m'; Y=$'\e[33m'; R=$'\e[31m'; N=$'\e[0m'; else B=; G=; Y=; R=; N=; fi
+step() { printf '\n%s==> %s%s\n' "$B" "$1" "$N"; }
+ok() { printf '  %s✓%s %s\n' "$G" "$N" "$1"; }
+warn() { printf '  %s!%s %s\n' "$Y" "$N" "$1"; }
+die() { printf '\n%s✗ %s%s\n' "$R" "$1" "$N" >&2; exit 1; }
+
+ask() { # VAR "question" [default]: reads a line from the terminal
+  local __v="$1" q="$2" d="${3:-}" a
+  if [ -n "$d" ]; then printf '%s [%s]: ' "$q" "$d" >"$TTY"; else printf '%s: ' "$q" >"$TTY"; fi
+  IFS= read -r a <"$TTY" || a=""
+  printf -v "$__v" '%s' "${a:-$d}"
+}
+ask_secret() { # VAR "question"
+  local __v="$1" a
+  printf '%s: ' "$2" >"$TTY"
+  IFS= read -rs a <"$TTY" || a=""
+  printf '\n' >"$TTY"
+  printf -v "$__v" '%s' "$a"
+}
+yes_no() { # "question" default(y|n) -> exit status
+  local a d="$2"
+  printf '%s [%s]: ' "$1" "$([ "$d" = y ] && t 'S/n' 'Y/n' || t 's/N' 'y/N')" >"$TTY"
+  IFS= read -r a <"$TTY" || a=""
+  a=${a:-$d}
+  case "$a" in [yYsS]*) return 0 ;; *) return 1 ;; esac
+}
+
+# ---------------------------------------------------------------- small helpers
+
+need_root() { [ "$(id -u)" = 0 ] || die "$(t 'Ejecútalo con sudo: sudo berlina' 'Run it with sudo: sudo berlina') $*"; }
+compose() { (cd "$CODE" && docker compose "$@"); }
+valid_host() { [[ $1 =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]]; }
+valid_email() { [[ $1 =~ ^[^[:space:]@\"\'\<\>\`\$\\]+@[a-z0-9.-]+$ ]]; }
+yaml_str() { # a YAML double-quoted string
+  local s=${1//\\/\\\\}; s=${s//\"/\\\"}; printf '"%s"' "$s"
+}
+
+# Answers file: KEY=VALUE lines (no shell: it is parsed, never run). See answers.example.env.
+declare -A A=()
+load_answers() {
+  local line k v n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
+    [[ $line =~ ^([A-Z_]+)=(.*)$ ]] || die "$ANSWERS:$n: $(t 'se espera CLAVE=valor' 'expected KEY=value')"
+    k=${BASH_REMATCH[1]}; v=${BASH_REMATCH[2]}
+    if [[ $v =~ ^\"(.*)\"$ ]] || [[ $v =~ ^\'(.*)\'$ ]]; then v=${BASH_REMATCH[1]}; fi
+    A[$k]=$v
+  done <"$ANSWERS"
+}
+answer() { printf '%s' "${A[$1]:-}"; }
+
+# ---------------------------------------------------------------- preflight
+
+preflight() {
+  step "$(t 'Comprobaciones' 'Checks')"
+  local problems=0
+  . /etc/os-release 2>/dev/null || true
+  if [ "${ID:-}" = ubuntu ] && [ "${VERSION_ID:-}" = 24.04 ]; then ok "${PRETTY_NAME}"
+  else warn "$(t "Probado en Ubuntu 24.04; esto es ${PRETTY_NAME:-desconocido}" "Tested on Ubuntu 24.04; this is ${PRETTY_NAME:-unknown}")"; fi
+  case "$(uname -m)" in
+    x86_64 | aarch64) ok "$(uname -m)" ;;
+    *) die "$(t "Arquitectura no soportada: $(uname -m)" "Unsupported architecture: $(uname -m)")" ;;
+  esac
+  local mem_kb; mem_kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
+  if [ "$mem_kb" -lt 1400000 ]; then echo "  ✗ $(t 'Memoria' 'Memory'): $((mem_kb / 1024)) MB < 1.5 GB"; problems=$((problems + 1))
+  elif [ "$mem_kb" -lt 3500000 ]; then warn "$(t 'Memoria' 'Memory'): $((mem_kb / 1024)) MB ($(t 'basta para el núcleo; Charlie necesitará 4 GB o más' 'enough for the core; Charlie will need 4 GB or more'))"
+  else ok "$(t 'Memoria' 'Memory'): $((mem_kb / 1024)) MB"; fi
+  local free_kb; free_kb=$(df -Pk /var/lib | awk 'NR==2 {print $4}')
+  if [ "$free_kb" -lt 10000000 ]; then echo "  ✗ $(t 'Espacio libre en /var/lib' 'Free space on /var/lib'): $((free_kb / 1048576)) GB < 10 GB"; problems=$((problems + 1))
+  else ok "$(t 'Espacio libre en /var/lib' 'Free space on /var/lib'): $((free_kb / 1048576)) GB"; fi
+  if [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ]; then ok "$(t 'Hora sincronizada' 'Clock in sync')"
+  else warn "$(t 'La hora no está sincronizada (los códigos de 2FA dependen de ella): timedatectl set-ntp true' 'The clock is not in sync (2FA codes depend on it): timedatectl set-ntp true')"; fi
+  local code; code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' https://registry-1.docker.io/v2/ 2>/dev/null || true)
+  if [ "$code" = 401 ] || [ "$code" = 200 ]; then
+    ok "$(t 'Salida a internet (registro de imágenes)' 'Internet access (image registry)')"
+  else echo "  ✗ $(t 'No llego a registry-1.docker.io' 'Cannot reach registry-1.docker.io')"; problems=$((problems + 1)); fi
+  if ! docker ps --filter name=^berlina_caddy$ --format '{{.Names}}' 2>/dev/null | grep -q .; then
+    local p
+    for p in 80 443; do
+      if ss -ltnH "sport = :$p" 2>/dev/null | grep -q .; then echo "  ✗ $(t "El puerto $p ya está en uso" "Port $p is already in use"): $(ss -ltnpH "sport = :$p" | head -1 | sed 's/.*users:((\("[^"]*"\).*/\1/')"; problems=$((problems + 1))
+      else ok "$(t "Puerto $p libre" "Port $p free")"; fi
+    done
+  fi
+  if command -v docker >/dev/null && docker version >/dev/null 2>&1; then
+    local api min
+    api=$(docker version --format '{{.Server.APIVersion}}'); min=$(docker version --format '{{.Server.MinAPIVersion}}')
+    # The socket proxy speaks API 1.47 (Docker 27.3 and newer).
+    if [ "$(printf '%s\n%s\n' 1.47 "$api" | sort -V | head -1)" = 1.47 ] && [ "$(printf '%s\n%s\n' "$min" 1.47 | sort -V | head -1)" = "$min" ]; then ok "Docker $(docker version --format '{{.Server.Version}}') (API $api)"
+    else echo "  ✗ Docker API $min–$api $(t 'no incluye la 1.47' 'does not include 1.47')"; problems=$((problems + 1)); fi
+  else
+    ok "$(t 'Docker no está instalado: se instalará desde los paquetes de Ubuntu' "Docker isn't installed: it will be installed from Ubuntu's packages")"
+  fi
+  [ $problems = 0 ] || die "$(t "$problems problema(s): arréglalos y vuelve a ejecutar sudo berlina install" "$problems problem(s): fix them and run sudo berlina install again")"
+}
+
+# ---------------------------------------------------------------- docker
+
+install_docker() {
+  if command -v docker >/dev/null && docker compose version >/dev/null 2>&1; then return; fi
+  step "$(t 'Instalando Docker (paquetes de Ubuntu)' "Installing Docker (Ubuntu's packages)")"
+  if [ ! -s /etc/docker/daemon.json ]; then
+    mkdir -p /etc/docker
+    # Logs rotate; networks come from a large pool, so many apps never run out of addresses.
+    cat >/etc/docker/daemon.json <<'EOF'
+{
+  "log-driver": "json-file",
+  "log-opts": { "max-size": "10m", "max-file": "3" },
+  "default-address-pools": [{ "base": "172.16.0.0/12", "size": 24 }]
+}
+EOF
+    ok "/etc/docker/daemon.json"
+  fi
+  local out; out=$(mktemp)
+  # apt in plain English and C locale: the person's language may not be installed on a fresh server.
+  if ! { LC_ALL=C.UTF-8 LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive apt-get update -qq &&
+    LC_ALL=C.UTF-8 LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io docker-compose-v2 smartmontools; } >"$out" 2>&1; then
+    tail -20 "$out"; rm -f "$out"; die "$(t 'No se pudo instalar Docker' 'Could not install Docker')"
+  fi
+  rm -f "$out"
+  systemctl enable --now docker >/dev/null 2>&1
+  ok "Docker $(docker version --format '{{.Server.Version}}')"
+}
+
+# ---------------------------------------------------------------- the wizard
+
+wizard() {
+  step "$(t 'Configuración' 'Settings')"
+  if [ -n "$ANSWERS" ]; then
+    DOMAIN=$(answer DOMAIN); BERLINA_HOST=$(answer BERLINA_HOST); AUTH_HOST=$(answer AUTH_HOST)
+    EXPOSURE=$(answer EXPOSURE); ACME_EMAIL=$(answer ACME_EMAIL); TZ_NAME=$(answer TIMEZONE)
+    ADMIN_USER=$(answer ADMIN_USER); ADMIN_NAME=$(answer ADMIN_NAME); ADMIN_EMAIL=$(answer ADMIN_EMAIL)
+    DRIVES=$(answer DRIVES)
+    SMTP_HOST=$(answer SMTP_HOST); SMTP_PORT=$(answer SMTP_PORT); SMTP_FROM=$(answer SMTP_FROM); SMTP_USER=$(answer SMTP_USER)
+    if [ -n "$(answer ADMIN_PASSWORD_FILE)" ]; then ADMIN_PASSWORD=$(<"$(answer ADMIN_PASSWORD_FILE)"); fi
+    if [ -n "$(answer SMTP_PASSWORD_FILE)" ]; then SMTP_PASSWORD=$(<"$(answer SMTP_PASSWORD_FILE)"); fi
+  else
+    t 'Responde unas preguntas; lo que va entre corchetes es la respuesta si pulsas Intro.' 'Answer a few questions; what is in brackets is the answer if you press Enter.' >"$TTY"; echo >"$TTY"
+    ask DOMAIN "$(t 'Dominio (p. ej. miempresa.es)' 'Domain (e.g. mycompany.com)')"
+    ask BERLINA_HOST "$(t 'Dirección de Berlina' "Berlina's address")" "berlina.$DOMAIN"
+    ask AUTH_HOST "$(t 'Dirección de inicio de sesión' 'Sign-in address')" "auth.$DOMAIN"
+    printf '%s\n  1) %s\n  2) %s\n' "$(t '¿Cómo se llega a este servidor?' 'How is this server reached?')" \
+      "$(t 'Desde internet: los puertos 80 y 443 llegan aquí y el DNS apunta a esta máquina' 'From the internet: ports 80 and 443 reach it and DNS points to this machine')" \
+      "$(t 'Solo en la red de la oficina o por VPN' 'Only on the office network or over a VPN')" >"$TTY"
+    local e; ask e "$(t 'Elige' 'Choose')" 1
+    if [ "$e" = 2 ]; then EXPOSURE=private; else EXPOSURE=public; fi
+    if [ "$EXPOSURE" = public ]; then ask ACME_EMAIL "$(t "Email para Let's Encrypt (avisos de certificados)" "Email for Let's Encrypt (certificate notices)")"; fi
+    ask TZ_NAME "$(t 'Zona horaria' 'Time zone')" "$(timedatectl show -p Timezone --value 2>/dev/null || echo UTC)"
+    echo >"$TTY"; t 'La primera cuenta de administración:' 'The first admin account:' >"$TTY"; echo >"$TTY"
+    ask ADMIN_USER "$(t 'Usuario' 'Username')"
+    ask ADMIN_NAME "$(t 'Nombre completo' 'Full name')"
+    ask ADMIN_EMAIL "Email"
+    DRIVES=""
+    echo >"$TTY"
+    t 'Discos o carpetas que verá el gestor de archivos (Intro sin ruta para terminar).' 'Drives or folders for the file manager (Enter without a path to finish).' >"$TTY"; echo >"$TTY"
+    local mounts; mounts=$(findmnt -rn -o TARGET | grep -E '^(/mnt|/media|/srv)/' | tr '\n' ' ' || true)
+    [ -n "$mounts" ] && printf '  %s %s\n' "$(t 'Montados ahora:' 'Mounted now:')" "$mounts" >"$TTY"
+    while :; do
+      local p n w id
+      ask p "$(t 'Ruta' 'Path')"
+      [ -z "$p" ] && break
+      [ -d "$p" ] || { warn "$(t "$p no es una carpeta" "$p is not a folder")" >"$TTY"; continue; }
+      ask n "$(t 'Nombre que se verá' 'Name shown')" "$(basename "$p")"
+      if yes_no "$(t '¿Se puede cambiar (subir, borrar)?' 'Can people change it (upload, delete)?')" y; then w=rw; else w=ro; fi
+      id=$(printf '%s' "$n" | tr '[:upper:]' '[:lower:]' | iconv -f utf-8 -t ascii//TRANSLIT 2>/dev/null | tr -c 'a-z0-9\n' '-' | sed 's/--*/-/g; s/^-//; s/-$//' | cut -c1-32)
+      [[ $id =~ ^[a-z] ]] || id="drive-$id"
+      DRIVES="${DRIVES:+$DRIVES;}$id|$n|$p|$w"
+    done
+    SMTP_HOST=""
+    echo >"$TTY"
+    if yes_no "$(t '¿Configurar un servidor de correo (SMTP) para los avisos y los enlaces compartidos?' 'Set up a mail server (SMTP) for notices and share links?')" n; then
+      ask SMTP_HOST "$(t 'Servidor SMTP' 'SMTP server')"
+      ask SMTP_PORT "$(t 'Puerto' 'Port')" 587
+      ask SMTP_FROM "$(t 'Remitente' 'Sender address')" "berlina@$DOMAIN"
+      ask SMTP_USER "$(t 'Usuario SMTP' 'SMTP username')"
+      ask_secret SMTP_PASSWORD "$(t 'Contraseña SMTP' 'SMTP password')"
+    fi
+  fi
+
+  # Checks (the settings file is checked again, in full, by config.mjs)
+  DOMAIN=${DOMAIN,,}; BERLINA_HOST=${BERLINA_HOST:-berlina.$DOMAIN}; AUTH_HOST=${AUTH_HOST:-auth.$DOMAIN}
+  BERLINA_HOST=${BERLINA_HOST,,}; AUTH_HOST=${AUTH_HOST,,}; EXPOSURE=${EXPOSURE:-public}; TZ_NAME=${TZ_NAME:-UTC}
+  valid_host "$DOMAIN" || die "$(t "Dominio no válido: $DOMAIN" "Not a valid domain: $DOMAIN")"
+  for h in "$BERLINA_HOST" "$AUTH_HOST"; do
+    valid_host "$h" && [[ $h == *".$DOMAIN" ]] || die "$(t "$h debe ser un nombre dentro de $DOMAIN" "$h must be a name under $DOMAIN")"
+  done
+  [ "$BERLINA_HOST" != "$AUTH_HOST" ] || die "$(t 'Berlina y el inicio de sesión necesitan direcciones distintas' 'Berlina and sign-in need different addresses')"
+  case "$EXPOSURE" in public) valid_email "$ACME_EMAIL" || die "$(t "Email no válido: $ACME_EMAIL" "Not a valid email: $ACME_EMAIL")" ;; private) ;; *) die "EXPOSURE: public | private" ;; esac
+  [[ $ADMIN_USER =~ ^[a-z][a-z0-9._-]{1,31}$ ]] || die "$(t 'El usuario va en minúsculas: letras, números, . _ o -' 'A username is lowercase letters, digits, . _ or -')"
+  [ -n "$ADMIN_NAME" ] || die "$(t 'Falta el nombre' 'The name is missing')"
+  valid_email "$ADMIN_EMAIL" || die "$(t "Email no válido: $ADMIN_EMAIL" "Not a valid email: $ADMIN_EMAIL")"
+  [ -z "${SMTP_HOST:-}" ] || valid_email "${SMTP_FROM:-}" || die "$(t 'Remitente SMTP no válido' 'Not a valid SMTP sender')"
+}
+
+write_settings() {
+  local gid drives_yaml="" entry id name path rw
+  gid=$(stat -c %g /var/run/docker.sock)
+  IFS=';' read -ra entries <<<"${DRIVES:-}"
+  for entry in "${entries[@]}"; do
+    [ -n "$entry" ] || continue
+    IFS='|' read -r id name path rw <<<"$entry"
+    [[ $id =~ ^[a-z][a-z0-9-]{0,31}$ ]] || die "DRIVES: $(t "id no válido" "bad id") '$id'"
+    [ -d "$path" ] || die "DRIVES: $(t "$path no es una carpeta" "$path is not a folder")"
+    drives_yaml+="  - id: $id
+    name: $(yaml_str "$name")
+    path: $(yaml_str "$path")
+    writable: $([ "$rw" = ro ] && echo false || echo true)
+"
+  done
+  mkdir -p "$ETC"; chmod 700 "$ETC"
+  {
+    echo "# Berlina's settings, written by \`berlina install\` on $(date -u +%Y-%m-%d). Change them and run"
+    echo "# \`sudo berlina install\` again to apply. Every key is explained in $CODE/berlina.example.yaml."
+    echo "server:"
+    echo "  project_dir: $CODE"
+    echo "  control_dir: $CONTROL"
+    echo "  platform: linux"
+    echo "  docker_gid: $gid"
+    echo "site:"
+    echo "  url: https://$BERLINA_HOST"
+    echo "  timezone: $(yaml_str "$TZ_NAME")"
+    echo "  sign_in:"
+    echo "    - domain: $DOMAIN"
+    echo "      url: https://$AUTH_HOST"
+    echo "proxy:"
+    echo "  type: caddy"
+    if [ "$EXPOSURE" = public ]; then echo "  tls: acme"; echo "  email: $(yaml_str "$ACME_EMAIL")"; else echo "  tls: internal"; fi
+    echo "  routes: []"
+    if [ -n "${SMTP_HOST:-}" ]; then
+      echo "mail:"
+      echo "  host: ${SMTP_HOST,,}"
+      echo "  port: ${SMTP_PORT:-587}"
+      echo "  from: $(yaml_str "$SMTP_FROM")"
+      echo "  secret: smtp"
+    fi
+    echo "groups: []"
+    if [ -n "$drives_yaml" ]; then echo "drives:"; printf '%s' "$drives_yaml"; else echo "drives: []"; fi
+    echo "previews:"
+    echo "  dir: $CONTROL/previews"
+    echo "  max_bytes: 21474836480   # 20 GB"
+    echo "launcher: []"
+  } >"$SETTINGS.tmp"
+  chmod 600 "$SETTINGS.tmp"; mv "$SETTINGS.tmp" "$SETTINGS"
+  ok "$SETTINGS"
+}
+
+# ---------------------------------------------------------------- render, secrets, start
+
+app_image() { # the release's image (release.env), or what --image-tar loaded
+  local img=""
+  [ -f "$RELEASE_ENV" ] && img=$(sed -n 's/^BERLINA_APP_IMAGE=//p' "$RELEASE_ENV")
+  [ -n "$img" ] || die "$(t "Falta BERLINA_APP_IMAGE en $RELEASE_ENV" "BERLINA_APP_IMAGE is missing from $RELEASE_ENV")"
+  printf '%s' "$img"
+}
+
+get_image() {
+  step "$(t 'Imágenes' 'Images')"
+  local img; img=$(app_image)
+  if [ -n "$IMAGE_TAR" ]; then docker load -q -i "$IMAGE_TAR" >/dev/null; ok "$(t 'Cargada' 'Loaded') $IMAGE_TAR"; fi
+  if ! docker image inspect "$img" >/dev/null 2>&1; then docker pull -q "$img" >/dev/null; fi
+  ok "$img"
+}
+
+pull_others() { # Authelia, Caddy, the socket proxy (after render: the generated compose files name them)
+  compose pull --ignore-buildable -q >/dev/null 2>&1 || compose pull --ignore-buildable
+  compose config --images | grep -v "$(app_image)" | sed 's/^/  ✓ /'
+}
+
+render() {
+  step "$(t 'Generando la configuración' 'Writing the configuration')"
+  # config.mjs runs inside Berlina's image (the server has no Node of its own) and writes into $CODE.
+  docker run --rm --user 0 --network none -e BERLINA_APP_IMAGE="$(app_image)" \
+    -v "$CODE:/work" -v "$ETC:$ETC:ro" --entrypoint node "$(app_image)" \
+    /work/scripts/config.mjs "$SETTINGS" | sed 's/^/  /'
+}
+
+secrets() {
+  step "$(t 'Secretos' 'Secrets')"
+  mkdir -p "$CONTROL"/{secrets,status,logs,bin,previews}
+  chmod 755 "$CONTROL"; chmod 711 "$CONTROL/secrets"; chown 1000:1000 "$CONTROL/previews"
+  (cd "$CODE" && bash scripts/gen-secrets.sh) | sed 's/^/  /'
+  if [ -n "${SMTP_HOST:-}" ] && [ -n "${SMTP_PASSWORD:-}" ]; then
+    printf '%s' "$SMTP_USER" >"$CONTROL/secrets/authelia/smtp.username"
+    printf '%s' "$SMTP_PASSWORD" >"$CONTROL/secrets/authelia/smtp.password"
+    chmod 600 "$CONTROL/secrets/authelia"/smtp.*; chown 1000:1000 "$CONTROL/secrets/authelia"/smtp.*
+    ok "$(t 'Acceso SMTP guardado' 'SMTP login saved')"
+  fi
+}
+
+host_jobs() {
+  step "$(t 'Tareas del servidor' 'Server jobs')"
+  (cd "$CODE" && bash scripts/install-host-jobs.sh && bash scripts/drive-marker.sh 2>/dev/null || true) | sed 's/^/  /'
+}
+
+wait_healthy() { # CONTAINER SECONDS
+  local c="$1" i s
+  for ((i = 0; i < $2; i++)); do
+    s=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$c" 2>/dev/null || echo missing)
+    case "$s" in healthy | running) return 0 ;; esac
+    sleep 1
+  done
+  echo "  $(t 'Últimas líneas de' 'Last lines from') $c:"; docker logs --tail 15 "$c" 2>&1 | sed 's/^/    /'
+  die "$(t "$c no está sano ($s)" "$c is not healthy ($s)")"
+}
+
+first_admin() {
+  local existing
+  existing=$(compose exec -T app node --disable-warning=ExperimentalWarning server/cli.ts list-users </dev/null | cut -f1)
+  if [ -n "$existing" ]; then ok "$(t 'Ya hay cuentas' 'Accounts exist'): $(echo $existing | tr ' ' ',')"; return; fi
+  local tries=0 out
+  while :; do
+    if [ -z "${ADMIN_PASSWORD:-}" ]; then
+      [ -z "$ANSWERS" ] || [ -r "$TTY" ] || die "$(t 'Falta ADMIN_PASSWORD_FILE' 'ADMIN_PASSWORD_FILE is missing')"
+      local p2
+      ask_secret ADMIN_PASSWORD "$(t "Contraseña para $ADMIN_USER (12 caracteres o más)" "Password for $ADMIN_USER (12 characters or more)")"
+      ask_secret p2 "$(t 'Repítela' 'Again')"
+      [ "$ADMIN_PASSWORD" = "$p2" ] || { warn "$(t 'No coinciden' "They don't match")"; ADMIN_PASSWORD=""; continue; }
+    fi
+    if out=$(BERLINA_NEW_PASSWORD="$ADMIN_PASSWORD" compose exec -T -e BERLINA_NEW_PASSWORD app node --disable-warning=ExperimentalWarning \
+      server/cli.ts create-user "$ADMIN_USER" --name "$ADMIN_NAME" --email "$ADMIN_EMAIL" --admin </dev/null 2>&1); then
+      ok "$out"; break
+    fi
+    tries=$((tries + 1)); warn "$out"; ADMIN_PASSWORD=""
+    [ -z "$ANSWERS" ] && [ $tries -lt 3 ] || die "$(t 'No se pudo crear la cuenta de administración' 'Could not create the admin account')"
+  done
+  unset ADMIN_PASSWORD
+}
+
+start() {
+  step "$(t 'Arrancando Berlina' 'Starting Berlina')"
+  compose create --no-recreate >/dev/null 2>&1 || true
+  # Authelia runs as uid 1000: its volumes must belong to it.
+  local v img; img=$(sed -n 's/^ *image: \(authelia\/authelia:.*\)$/\1/p' "$CODE/compose.yaml" | head -1)
+  for v in authelia_data authelia_notify; do docker run --rm --user 0 --network none --entrypoint chown -v "berlina_$v:/d" "$img" 1000:1000 /d; done
+  compose up -d app 2>&1 | grep -v '^ *Container .* \(Running\|Waiting\|Healthy\)$' | sed 's/^/  /' || true
+  wait_healthy berlina_app 120
+  # Authelia won't start before its users file has someone in it.
+  first_admin
+  compose up -d --remove-orphans 2>&1 | grep -v '^ *Container .* \(Running\|Waiting\|Healthy\)$' | sed 's/^/  /' || true
+  local c; for c in berlina_app berlina_authelia berlina_caddy berlina_socket_proxy; do wait_healthy "$c" 120; ok "$c"; done
+}
+
+check_dns() {
+  [ $SKIP_DNS = 1 ] && return
+  step "DNS"
+  local h ips mine; mine=$(hostname -I 2>/dev/null)
+  for h in "$BERLINA_HOST" "$AUTH_HOST"; do
+    ips=$(getent ahostsv4 "$h" | awk '{print $1}' | sort -u | tr '\n' ' ')
+    if [ -z "$ips" ]; then
+      if [ "$EXPOSURE" = public ]; then die "$(t "$h no resuelve: crea el registro DNS (A) hacia la IP pública de este servidor" "$h doesn't resolve: create its DNS (A) record pointing at this server's public IP")"; fi
+      warn "$(t "$h no resuelve: añádelo al DNS de la oficina o al archivo hosts de cada equipo" "$h doesn't resolve: add it to the office DNS or each device's hosts file")"
+    else
+      ok "$h → $ips"
+      local ip local_ip=0; for ip in $ips; do [[ " $mine " == *" $ip "* ]] && local_ip=1; done
+      [ $local_ip = 1 ] || [ "$EXPOSURE" = private ] || warn "$(t "$ips no es una IP de esta máquina: si está detrás de un router, redirige los puertos 80 y 443 hacia ella" "$ips is not an address of this machine: if it is behind a router, forward ports 80 and 443 to it")"
+    fi
+  done
+}
+
+report() {
+  local f="$CONTROL/INSTALL-REPORT.txt" ca="$CONTROL/secrets/caddy/root.crt"
+  local url; url=$(sed -n 's/^BERLINA_URL=//p' "$CODE/.config.env" | tr -d "'")
+  {
+    echo "Berlina — $(date -u '+%Y-%m-%d %H:%M UTC') — $(sed -n 's/^BERLINA_VERSION=//p' "$RELEASE_ENV" 2>/dev/null)"
+    echo
+    echo "$(t 'Abre' 'Open'): $url"
+    echo "$(t 'Usuario administrador' 'Admin user'): $(sed -n 's/^ADMIN_USER=//p' "$ETC/answers.env" 2>/dev/null)"
+    echo
+    t '1. Entra con tu usuario y contraseña.' '1. Sign in with your username and password.'; echo
+    t '2. Authelia te pedirá registrar un segundo factor (mejor una passkey: Face ID, Touch ID, Windows Hello o una llave).' '2. Authelia asks you to register a second factor (a passkey is best: Face ID, Touch ID, Windows Hello or a key).'; echo
+    if grep -q '^mail:' "$SETTINGS"; then t '   El código de verificación llega por email.' '   The verification code arrives by email.'
+    else t '   Sin correo configurado, el código lo muestra: sudo berlina code' '   Without mail, this shows the code: sudo berlina code'; fi; echo
+    if [ -f "$ca" ] && grep -q 'tls: internal' "$SETTINGS"; then
+      echo
+      t "3. Red privada: instala la autoridad de Berlina en cada equipo para que el navegador confíe ($ca)." "3. Private network: install Berlina's authority on each device so browsers trust it ($ca)."; echo
+    fi
+    echo
+    echo "$(t 'Ajustes' 'Settings'): $SETTINGS   ·   $(t 'Secretos' 'Secrets'): $CONTROL/secrets   ·   Log: $LOG"
+  } >"$f"
+  chmod 600 "$f"
+  step "$(t 'Listo' 'Done')"
+  sed 's/^/  /' "$f"
+}
+
+save_answers() { # what the wizard asked, without passwords, so a re-run or a colleague can repeat it
+  {
+    echo "# Answers given to \`berlina install\` on $(date -u +%Y-%m-%d) (no passwords). Reuse: sudo berlina install --answers $ETC/answers.env"
+    echo "DOMAIN=$DOMAIN"; echo "BERLINA_HOST=$BERLINA_HOST"; echo "AUTH_HOST=$AUTH_HOST"; echo "EXPOSURE=$EXPOSURE"
+    echo "ACME_EMAIL=${ACME_EMAIL:-}"; echo "TIMEZONE=$TZ_NAME"
+    echo "ADMIN_USER=$ADMIN_USER"; echo "ADMIN_NAME=$ADMIN_NAME"; echo "ADMIN_EMAIL=$ADMIN_EMAIL"
+    echo "DRIVES=${DRIVES:-}"
+    echo "SMTP_HOST=${SMTP_HOST:-}"; echo "SMTP_PORT=${SMTP_PORT:-}"; echo "SMTP_FROM=${SMTP_FROM:-}"; echo "SMTP_USER=${SMTP_USER:-}"
+  } >"$ETC/answers.env"
+  chmod 600 "$ETC/answers.env"
+}
+
+# ---------------------------------------------------------------- commands
+
+cmd_install() {
+  need_root install
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --answers) ANSWERS=$(readlink -f "$2"); shift 2 ;;
+      --image-tar) IMAGE_TAR=$(readlink -f "$2"); shift 2 ;;
+      --lang) UI_LANG=$2; shift 2 ;;
+      --skip-dns-check) SKIP_DNS=1; shift ;;
+      *) die "$(t 'Opción desconocida' 'Unknown option'): $1" ;;
+    esac
+  done
+  mkdir -p "$CONTROL/logs"; chmod 755 "$CONTROL"
+  LOG="$CONTROL/logs/install-$(date +%Y%m%d-%H%M%S).log"
+  exec > >(tee -a "$LOG") 2>&1
+  local started=$SECONDS
+  printf '%sBerlina%s %s\n' "$B" "$N" "$(sed -n 's/^BERLINA_VERSION=//p' "$RELEASE_ENV" 2>/dev/null)"
+  [ -n "$ANSWERS" ] && load_answers
+  if [ ! -r "$TTY" ] || ! (: <"$TTY") 2>/dev/null; then
+    [ -n "$ANSWERS" ] || [ -f "$SETTINGS" ] || die "$(t 'Sin terminal: usa --answers FILE' 'No terminal: use --answers FILE')"
+    TTY=/dev/null
+  fi
+  preflight
+  install_docker
+  if [ -f "$SETTINGS" ] && [ -z "$ANSWERS" ]; then
+    step "$(t 'Configuración' 'Settings')"
+    ok "$(t 'Se usa la existente' 'Using the existing one'): $SETTINGS"
+    [ -f "$ETC/answers.env" ] && { ANSWERS="$ETC/answers.env"; load_answers; wizard >/dev/null; ANSWERS=""; }
+  else
+    wizard
+    write_settings
+    save_answers
+  fi
+  check_dns
+  get_image
+  render     # first: the scripts below read the generated .config.env
+  pull_others
+  secrets
+  host_jobs
+  start
+  report
+  echo "  $(t 'Tiempo' 'Time'): $(((SECONDS - started) / 60)) min $(((SECONDS - started) % 60)) s"
+}
+
+cmd_status() {
+  need_root status
+  compose ps --format 'table {{.Name}}\t{{.Status}}'
+  [ -f "$CONTROL/INSTALL-REPORT.txt" ] && { echo; head -3 "$CONTROL/INSTALL-REPORT.txt"; }
+}
+
+cmd_code() {
+  need_root code
+  # Authelia's filesystem notifier keeps only the latest message.
+  local msg; msg=$(compose exec -T authelia cat /config/notify/notification.txt </dev/null 2>/dev/null || true)
+  [ -n "$msg" ] || die "$(t 'Todavía no hay ningún código (o el correo está configurado: mira el email)' 'No code yet (or mail is set up: check the email)')"
+  printf '%s\n' "$msg" | grep -E '^(Date|Recipient|Subject):' || true
+  printf '%s\n' "$msg" | grep -oE '\b[A-Z0-9]{8}\b' | tail -1 | sed "s/^/$(t 'Código' 'Code'): /"
+}
+
+case "${1:-}" in
+  install) shift; cmd_install "$@" ;;
+  status) cmd_status ;;
+  code) cmd_code ;;
+  preflight) need_root preflight; preflight ;;
+  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac
