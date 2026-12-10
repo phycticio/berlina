@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { CatalogError, loadCatalog } from './catalog.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 // The yaml package: the app's own (where the project is edited), or the one in Berlina's image, where the
@@ -340,7 +341,16 @@ const secrets = `${controlDir}/secrets`;
 
 // ── modules: each one's services, address, Authelia rules and clients, launcher entry and files
 const internalCa = caddy?.tls === 'internal' ? { path: '/run/secrets/caddy-root.crt', mount: `${secrets}/caddy/root.crt:/run/secrets/caddy-root.crt:ro` } : null;
-const renderCtx = { ...moduleCtx, siteUrl, issuer, secrets, timezone, internalCa, backup, yaml: (v) => YAML.stringify(v, { lineWidth: 0 }) };
+// The catalog (catalog/, scripts/catalog.mjs), for Charlie's market: which apps exist and which run here.
+let catalog;
+try {
+  catalog = loadCatalog(root, YAML);
+} catch (err) {
+  if (err instanceof CatalogError) fail(err.message);
+  throw err;
+}
+for (const a of catalog.apps) a.installed = a.id === 'berlina' || modules.some((m) => m.id === a.module);
+const renderCtx = { ...moduleCtx, siteUrl, issuer, secrets, timezone, internalCa, backup, catalog, yaml: (v) => YAML.stringify(v, { lineWidth: 0 }) };
 const rendered = modules.map((m) => ({ id: m.id, name: m.mod.meta.name, meta: m.mod.meta, ...m.mod.render(m.settings, renderCtx) }));
 const moduleFiles = {};
 // A label with the hash of the files a container reads: when they change, Compose recreates it (Authelia, Caddy
@@ -509,9 +519,10 @@ const override = {
   services: {
     app: {
       ...(appImage ? { image: appImage, pull_policy: 'missing' } : {}),
-      environment: { ...appEnv, ...(caddy?.tls === 'internal' ? { NODE_EXTRA_CA_CERTS: CADDY_CA } : {}) },
+      environment: { ...appEnv, ...(caddy?.tls === 'internal' ? { NODE_EXTRA_CA_CERTS: CADDY_CA } : {}), ...Object.assign({}, ...rendered.map((r) => r.app?.environment ?? {})) },
       volumes: [
         ...appVolumes,
+        ...rendered.flatMap((r) => r.app?.volumes ?? []), // what a module needs Berlina's app to serve (Charlie's market)
         // The app trusts Berlina's own certificate authority when it reaches the sign-in service.
         ...(caddy?.tls === 'internal' ? [`${secrets}/caddy/root.crt:${CADDY_CA}:ro`] : []),
       ],

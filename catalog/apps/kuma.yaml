@@ -1,0 +1,164 @@
+# Uptime Kuma in Berlina's catalog (scripts/catalog.mjs describes the fields; scripts/catalog-check.mjs checks them).
+# Every price: the vendor's page it was read from and the day it was checked.
+id: kuma
+name: Uptime Kuma
+category:
+  es: Estado y alertas
+  en: Status and alerts
+status: available
+module: kuma
+description:
+  es: Comprueba cada minuto que vuestras webs y servicios responden y avisa por email si alguno se cae o caduca su certificado.
+  en: Checks every minute that your websites and services answer, and emails you when one goes down or its certificate is about to expire.
+keywords:
+  - caída
+  - caídas
+  - caido
+  - monitor
+  - monitorización
+  - vigilar
+  - alertas
+  - avisos
+  - web
+  - disponibilidad
+  - certificado
+  - uptime
+  - downtime
+  - monitoring
+  - alerts
+  - status
+  - pingdom
+  - uptimerobot
+replaces:
+  - service: UptimeRobot
+    plan: Solo
+    aliases: &a1 []
+    per: account
+    currency: EUR
+    vat: unknown
+    source: https://uptimerobot.com/pricing/
+    coverage: partial
+    gap: &a2
+      es: si se cae el propio servidor de Berlina, Kuma cae con él y no puede avisar; las alertas de Berlina van por email (sin SMS)
+      en: if Berlina's own server goes down, Kuma goes down with it and can't alert; Berlina's alerts go by email (no SMS)
+    price: 9
+    period: month
+    billing: annual
+    checked: 2026-12-10
+  - service: UptimeRobot
+    plan: Solo
+    aliases: *a1
+    per: account
+    currency: EUR
+    vat: unknown
+    source: https://uptimerobot.com/pricing/
+    coverage: partial
+    gap: *a2
+    price: 10
+    period: month
+    billing: monthly
+    checked: 2026-12-10
+  - service: UptimeRobot
+    plan: Team
+    aliases: &a3 []
+    per: account
+    currency: EUR
+    vat: unknown
+    source: https://uptimerobot.com/pricing/
+    coverage: partial
+    gap: *a2
+    price: 35
+    period: month
+    billing: annual
+    checked: 2026-12-10
+  - service: UptimeRobot
+    plan: Team
+    aliases: *a3
+    per: account
+    currency: EUR
+    vat: unknown
+    source: https://uptimerobot.com/pricing/
+    coverage: partial
+    gap: *a2
+    price: 41
+    period: month
+    billing: monthly
+    checked: 2026-12-10
+  - service: Better Stack
+    plan: Responder
+    aliases: &a4 []
+    per: user
+    currency: USD
+    vat: unknown
+    source: https://betterstack.com/pricing
+    coverage: partial
+    gap: *a2
+    price: 29
+    period: month
+    billing: annual
+    checked: 2026-12-10
+  - service: Better Stack
+    plan: Responder
+    aliases: *a4
+    per: user
+    currency: USD
+    vat: unknown
+    source: https://betterstack.com/pricing
+    coverage: partial
+    gap: *a2
+    price: 34
+    period: month
+    billing: monthly
+    checked: 2026-12-10
+  - service: Pingdom
+    plan: Synthetic Monitoring
+    aliases: &a5 []
+    per: account
+    currency: EUR
+    vat: unknown
+    source: https://www.pingdom.com/pricing/
+    coverage: partial
+    gap: *a2
+    price: 14.33
+    period: month
+    billing: annual
+    checked: 2026-12-10
+  - service: Pingdom
+    plan: Synthetic Monitoring
+    aliases: *a5
+    per: account
+    currency: EUR
+    vat: unknown
+    source: https://www.pingdom.com/pricing/
+    coverage: partial
+    gap: *a2
+    price: 16
+    period: month
+    billing: monthly
+    checked: 2026-12-10
+fits:
+  es:
+    - Saber enseguida si se cae la web, el correo o cualquier servicio con dirección
+    - Avisos antes de que caduque un certificado
+    - Ver el historial de caídas
+  en:
+    - Knowing at once when the website, mail or any service with an address goes down
+    - Warnings before a certificate expires
+    - Seeing the history of outages
+does_not_fit:
+  es:
+    - "Corre en el mismo equipo que Berlina: si este se cae, no puede avisar"
+    - Berlina solo configura avisos por email
+  en:
+    - "It runs on the same machine as Berlina: if that goes down, it cannot alert"
+    - Berlina only sets up email alerts
+needs:
+  ram_mb: 200
+  disk_gb: 1
+sign_in: forward-auth
+mobile:
+  es: "Sin app: la web funciona en el móvil"
+  en: "No app: the website works on the phone"
+licence: MIT
+upstream: https://github.com/louislam/uptime-kuma
+maintainer_country: Hong Kong

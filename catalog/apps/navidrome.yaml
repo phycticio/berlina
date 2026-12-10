@@ -1,0 +1,46 @@
+# Navidrome in Berlina's catalog (scripts/catalog.mjs describes the fields; scripts/catalog-check.mjs checks them).
+# Every price: the vendor's page it was read from and the day it was checked.
+id: navidrome
+name: Navidrome
+category:
+  es: Música
+  en: Music
+status: planned
+module: navidrome
+description:
+  es: Vuestra propia colección de música, en el navegador y en cualquier app compatible con Subsonic.
+  en: Your own music collection, in the browser and in any Subsonic-compatible app.
+keywords:
+  - música
+  - canciones
+  - discos
+  - mp3
+  - flac
+  - music
+  - songs
+  - albums
+  - subsonic
+replaces: []
+fits:
+  es:
+    - Quien tiene su música en archivos (MP3, FLAC) y quiere oírla en todas partes
+  en:
+    - Anyone with their music as files (MP3, FLAC) who wants to play it anywhere
+does_not_fit:
+  es:
+    - "No tiene catálogo de música: no sustituye a Spotify, Apple Music ni YouTube Music"
+  en:
+    - "It has no music catalogue: it doesn't replace Spotify, Apple Music or YouTube Music"
+needs:
+  ram_mb: 150
+  disk_gb: 1
+  note:
+    es: más el espacio de vuestra música
+    en: plus the space of your music
+sign_in: own
+mobile:
+  es: Apps de terceros compatibles con Subsonic (p. ej. Substreamer, Symfonium)
+  en: Third-party Subsonic-compatible apps (e.g. Substreamer, Symfonium)
+licence: GPL-3.0
+upstream: https://github.com/navidrome/navidrome
+maintainer_country: Comunidad internacional

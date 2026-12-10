@@ -1,0 +1,180 @@
+# Immich in Berlina's catalog (scripts/catalog.mjs describes the fields; scripts/catalog-check.mjs checks them).
+# Every price: the vendor's page it was read from and the day it was checked.
+id: immich
+name: Immich
+category:
+  es: Fotos
+  en: Photos
+status: planned
+module: immich
+description:
+  es: Las fotos y vídeos de todos, copiados solos desde el móvil, con álbumes compartidos, búsqueda y mapa.
+  en: Everyone's photos and videos, backed up from the phone on their own, with shared albums, search and a map.
+keywords:
+  - fotos
+  - foto
+  - vídeos
+  - video
+  - álbum
+  - álbumes
+  - galería
+  - móvil
+  - copia
+  - photos
+  - photo
+  - videos
+  - album
+  - gallery
+  - phone
+  - backup
+  - recuerdos
+  - memories
+replaces:
+  - service: Google One
+    plan: 100 GB
+    aliases:
+      - Google Fotos
+      - Google Photos
+    per: account
+    users: 6
+    price: 1.99
+    currency: EUR
+    period: month
+    billing: monthly
+    vat: unknown
+    source: https://one.google.com/about/plans?hl=es
+    coverage: partial
+    gap: &a1
+      es: el espacio de Google One también sirve a Gmail y Drive; Immich solo guarda fotos y vídeos, en vuestro equipo
+      en: Google One storage also serves Gmail and Drive; Immich only keeps photos and videos, on your machine
+    checked: 2026-12-10
+  - service: Google One
+    plan: 100 GB
+    aliases:
+      - Google Fotos
+      - Google Photos
+    per: account
+    users: 6
+    price: 19.99
+    currency: EUR
+    period: year
+    billing: annual
+    vat: unknown
+    source: https://one.google.com/about/plans?hl=es
+    coverage: partial
+    gap: *a1
+    checked: 2026-12-10
+  - service: Google One
+    plan: AI Plus 2 TB
+    aliases:
+      - Google Fotos
+      - Google Photos
+    per: account
+    users: 6
+    price: 9.99
+    currency: EUR
+    period: month
+    billing: monthly
+    vat: unknown
+    source: https://one.google.com/about/plans?hl=es
+    coverage: partial
+    gap: &a2
+      es: el plan incluye también la IA de Google (Gemini) y espacio para Gmail y Drive; Immich solo sustituye las fotos
+      en: the plan also includes Google's AI (Gemini) and space for Gmail and Drive; Immich only replaces the photos
+    checked: 2026-12-10
+  - service: Google One
+    plan: AI Plus 2 TB
+    aliases:
+      - Google Fotos
+      - Google Photos
+    per: account
+    users: 6
+    price: 99.99
+    currency: EUR
+    period: year
+    billing: annual
+    vat: unknown
+    source: https://one.google.com/about/plans?hl=es
+    coverage: partial
+    gap: *a2
+    checked: 2026-12-10
+  - service: iCloud+
+    plan: 200 GB
+    aliases:
+      - iCloud
+      - Fotos de iCloud
+      - iCloud Photos
+    per: account
+    users: 6
+    price: 2.99
+    currency: EUR
+    period: month
+    billing: monthly
+    vat: included
+    source: https://support.apple.com/es-es/108047
+    coverage: partial
+    gap: &a3
+      es: iCloud+ también guarda las copias del iPhone y iCloud Drive, y da Private Relay; Immich solo fotos y vídeos
+      en: iCloud+ also keeps iPhone backups and iCloud Drive, and gives Private Relay; Immich only photos and videos
+    checked: 2026-12-10
+  - service: iCloud+
+    plan: 2 TB
+    aliases:
+      - iCloud
+      - Fotos de iCloud
+      - iCloud Photos
+    per: account
+    users: 6
+    price: 9.99
+    currency: EUR
+    period: month
+    billing: monthly
+    vat: included
+    source: https://support.apple.com/es-es/108047
+    coverage: partial
+    gap: *a3
+    checked: 2026-12-10
+  - service: iCloud+
+    plan: 6 TB
+    aliases:
+      - iCloud
+      - Fotos de iCloud
+      - iCloud Photos
+    per: account
+    users: 6
+    price: 29.99
+    currency: EUR
+    period: month
+    billing: monthly
+    vat: included
+    source: https://support.apple.com/es-es/108047
+    coverage: partial
+    gap: *a3
+    checked: 2026-12-10
+fits:
+  es:
+    - Familias y equipos que quieren sus fotos en casa y compartidas
+    - Copia automática desde iPhone y Android con la app oficial
+  en:
+    - Families and teams who want their photos at home and shared
+    - Automatic backup from iPhone and Android with the official app
+does_not_fit:
+  es:
+    - No es una copia de seguridad del móvil entero
+    - "Las fotos ocupan disco: el equipo necesita espacio para todas, y la copia de Berlina otro tanto"
+  en:
+    - It is not a backup of the whole phone
+    - "Photos take disk space: the machine needs room for all of them, and Berlina's backup as much again"
+needs:
+  ram_mb: 2048
+  disk_gb: 10
+  note:
+    es: más el espacio de las fotos y vídeos
+    en: plus the space of the photos and videos
+sign_in: oidc
+mobile:
+  es: Apps oficiales para iPhone y Android
+  en: Official apps for iPhone and Android
+licence: AGPL-3.0
+upstream: https://github.com/immich-app/immich
+maintainer_country: USA (FUTO)

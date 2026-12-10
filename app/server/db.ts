@@ -137,6 +137,19 @@ const MIGRATIONS: string[] = [
    );
    CREATE INDEX bookmarks_owner ON bookmarks(owner);
    CREATE INDEX bookmarks_shared ON bookmarks(shared) WHERE shared = 1;`,
+  // 2026-12-10: install requests from Charlie's market (market.ts), a copy of each whether or not it was emailed
+  `CREATE TABLE leads (
+     id        TEXT PRIMARY KEY,
+     at        INTEGER NOT NULL,
+     email     TEXT NOT NULL,              -- who asked (their Charlie account, signed in through Berlina)
+     name      TEXT NOT NULL DEFAULT '',
+     apps_json TEXT NOT NULL,              -- catalog app ids
+     note      TEXT NOT NULL DEFAULT '',
+     phone     TEXT,
+     sent_to   TEXT,                       -- the consultant's addresses, or NULL when not emailed
+     sent_ok   INTEGER                     -- 1 sent, 0 failed, NULL not set up
+   );
+   CREATE INDEX leads_email_at ON leads(email, at);`,
 ];
 
 export function openDb(path = config.dbPath): DatabaseSync {

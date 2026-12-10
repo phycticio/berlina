@@ -1,0 +1,147 @@
+# Berlina in Berlina's catalog (scripts/catalog.mjs describes the fields; scripts/catalog-check.mjs checks them).
+# Every price: the vendor's page it was read from and the day it was checked.
+id: berlina
+name: Berlina
+category:
+  es: Archivos y cuentas
+  en: Files and accounts
+status: available
+module: null
+description:
+  es: Los archivos de casa o del equipo en el navegador, con enlaces para compartir, cuentas para cada persona y un solo inicio de sesión (con segundo factor) para todas las apps.
+  en: The household's or team's files in the browser, with share links, an account for each person and one sign-in (with a second factor) for every app.
+keywords:
+  - archivos
+  - ficheros
+  - documentos
+  - carpetas
+  - compartir
+  - enlaces
+  - nube
+  - cuentas
+  - inicio de sesión
+  - files
+  - folders
+  - share
+  - links
+  - cloud
+  - accounts
+  - login
+  - sso
+  - dropbox
+  - drive
+replaces:
+  - service: Dropbox
+    plan: Plus
+    aliases: &a1
+      - Dropbox Business
+    per: user
+    currency: EUR
+    vat: unknown
+    source: https://www.dropbox.com/plans
+    coverage: partial
+    gap: &a2
+      es: Berlina guarda, organiza y comparte archivos desde el navegador, pero no tiene app de sincronización para el ordenador ni app móvil, ni edición conjunta de documentos
+      en: Berlina stores, organises and shares files from the browser, but has no sync app for the computer, no mobile app and no shared editing of documents
+    price: 9.99
+    period: month
+    billing: annual
+    checked: 2026-12-10
+  - service: Dropbox
+    plan: Plus
+    aliases: *a1
+    per: user
+    currency: EUR
+    vat: unknown
+    source: https://www.dropbox.com/plans
+    coverage: partial
+    gap: *a2
+    price: 11.99
+    period: month
+    billing: monthly
+    checked: 2026-12-10
+  - service: Dropbox
+    plan: Standard
+    aliases: &a3
+      - Dropbox Business
+    per: user
+    currency: EUR
+    vat: unknown
+    source: https://www.dropbox.com/plans
+    coverage: partial
+    gap: *a2
+    price: 12
+    period: month
+    billing: annual
+    checked: 2026-12-10
+  - service: Dropbox
+    plan: Standard
+    aliases: *a3
+    per: user
+    currency: EUR
+    vat: unknown
+    source: https://www.dropbox.com/plans
+    coverage: partial
+    gap: *a2
+    price: 14.5
+    period: month
+    billing: monthly
+    checked: 2026-12-10
+  - service: Dropbox
+    plan: Advanced
+    aliases: &a4
+      - Dropbox Business
+    per: user
+    min_users: 3
+    currency: EUR
+    vat: unknown
+    source: https://www.dropbox.com/plans
+    coverage: partial
+    gap: *a2
+    price: 18
+    period: month
+    billing: annual
+    checked: 2026-12-10
+  - service: Dropbox
+    plan: Advanced
+    aliases: *a4
+    per: user
+    min_users: 3
+    currency: EUR
+    vat: unknown
+    source: https://www.dropbox.com/plans
+    coverage: partial
+    gap: *a2
+    price: 21.5
+    period: month
+    billing: monthly
+    checked: 2026-12-10
+fits:
+  es:
+    - Compartir archivos grandes con un enlace que caduca
+    - Que cada persona vea solo sus carpetas
+    - Un solo inicio de sesión para todas las apps de Berlina
+  en:
+    - Sharing big files with a link that expires
+    - Each person seeing only their own folders
+    - One sign-in for all of Berlina's apps
+does_not_fit:
+  es:
+    - No sincroniza carpetas con el ordenador ni tiene app móvil
+    - No edita documentos a la vez entre varias personas
+  en:
+    - It doesn't sync folders with the computer and has no mobile app
+    - It doesn't let several people edit a document at once
+needs:
+  ram_mb: 400
+  disk_gb: 5
+  note:
+    es: más el espacio de vuestros archivos
+    en: plus the space of your files
+sign_in: oidc
+mobile:
+  es: "Sin app: la web funciona en el móvil"
+  en: "No app: the website works on the phone"
+licence: AGPL-3.0
+upstream: https://github.com/phycticio/berlina
+maintainer_country: España

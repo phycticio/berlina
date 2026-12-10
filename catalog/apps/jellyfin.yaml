@@ -1,0 +1,79 @@
+# Jellyfin in Berlina's catalog (scripts/catalog.mjs describes the fields; scripts/catalog-check.mjs checks them).
+# Every price: the vendor's page it was read from and the day it was checked.
+id: jellyfin
+name: Jellyfin
+category:
+  es: Películas y series
+  en: Films and series
+status: planned
+module: jellyfin
+description:
+  es: Vuestras películas, series y vídeos en la tele, el móvil y el navegador, con perfiles y por dónde ibais.
+  en: Your own films, series and videos on the TV, the phone and the browser, with profiles and where you left off.
+keywords:
+  - películas
+  - series
+  - vídeos
+  - tele
+  - televisión
+  - cine
+  - streaming
+  - media
+  - films
+  - movies
+  - tv
+  - plex
+replaces:
+  - service: Plex Pass
+    plan: Plex Pass
+    aliases:
+      - Plex
+    per: account
+    price: 6.99
+    currency: USD
+    period: month
+    billing: monthly
+    vat: unknown
+    source: https://www.plex.tv/blog/important-2025-plex-updates/
+    coverage: full
+    checked: 2026-12-10
+  - service: Plex Pass
+    plan: Plex Pass
+    aliases:
+      - Plex
+    per: account
+    price: 69.99
+    currency: USD
+    period: year
+    billing: annual
+    vat: unknown
+    source: https://www.plex.tv/blog/important-2025-plex-updates/
+    coverage: full
+    checked: 2026-12-10
+fits:
+  es:
+    - Quien ya tiene sus películas y series en archivos
+    - Ver en casa y fuera con las apps oficiales
+  en:
+    - Anyone who already has their films and series as files
+    - Watching at home and away with the official apps
+does_not_fit:
+  es:
+    - "No trae contenido: no sustituye a Netflix, Prime Video ni otras plataformas"
+    - Convertir vídeo en directo (transcodificar) gasta CPU; un mini PC con Intel Quick Sync lo lleva bien
+  en:
+    - "It brings no content: it doesn't replace Netflix, Prime Video or other platforms"
+    - Converting video live (transcoding) takes CPU; a mini PC with Intel Quick Sync handles it well
+needs:
+  ram_mb: 1024
+  disk_gb: 5
+  note:
+    es: más el espacio de vuestros vídeos
+    en: plus the space of your videos
+sign_in: own
+mobile:
+  es: Apps oficiales para Android, iPhone, Android TV y otras teles
+  en: Official apps for Android, iPhone, Android TV and other TVs
+licence: GPL-2.0
+upstream: https://github.com/jellyfin/jellyfin
+maintainer_country: Comunidad internacional de voluntarios

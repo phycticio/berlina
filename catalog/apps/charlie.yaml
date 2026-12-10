@@ -1,0 +1,195 @@
+# Charlie in Berlina's catalog (scripts/catalog.mjs describes the fields; scripts/catalog-check.mjs checks them).
+# Every price: the vendor's page it was read from and the day it was checked.
+id: charlie
+name: Charlie
+category:
+  es: Asistente de IA
+  en: AI assistant
+status: available
+module: charlie
+description:
+  es: Un asistente de IA para todo el equipo, con el proveedor que elijáis (también europeo o en vuestro propio equipo), en el que se entra con la cuenta de Berlina.
+  en: An AI assistant for the whole team, with the provider you choose (a European one or your own machine too), signed in with the Berlina account.
+keywords:
+  - ia
+  - inteligencia artificial
+  - asistente
+  - chat
+  - chatbot
+  - gpt
+  - redactar
+  - resumir
+  - traducir
+  - ai
+  - assistant
+  - llm
+  - chatgpt
+  - claude
+  - mistral
+  - copilot
+replaces:
+  - aliases:
+      - OpenAI
+    per: user
+    currency: EUR
+    period: month
+    coverage: partial
+    gap: &a1
+      es: "Charlie no incluye el modelo: el proveedor de IA que elijáis se paga aparte, según el uso, y eso no entra en la estimación; tampoco tiene las apps de escritorio ni la app móvil del servicio"
+      en: "Charlie doesn't include the model: the AI provider you choose is paid separately, by use, and that isn't in the estimate; nor does it have the service's desktop or mobile apps"
+    service: ChatGPT
+    plan: Plus
+    price: 23
+    billing: monthly
+    vat: unknown
+    source: https://chatgpt.com/pricing
+    checked: 2026-12-10
+  - aliases:
+      - OpenAI
+      - ChatGPT Team
+    per: user
+    currency: EUR
+    period: month
+    coverage: partial
+    gap: *a1
+    service: ChatGPT
+    plan: Business
+    price: 21
+    billing: annual
+    vat: unknown
+    source: https://chatgpt.com/pricing
+    checked: 2026-12-10
+  - aliases:
+      - OpenAI
+      - ChatGPT Team
+    per: user
+    currency: EUR
+    period: month
+    coverage: partial
+    gap: *a1
+    service: ChatGPT
+    plan: Business
+    price: 26
+    billing: monthly
+    vat: unknown
+    source: https://chatgpt.com/pricing
+    checked: 2026-12-10
+  - aliases:
+      - Anthropic
+    per: user
+    currency: EUR
+    period: year
+    coverage: partial
+    gap: *a1
+    service: Claude
+    plan: Pro
+    price: 217.8
+    billing: annual
+    vat: included
+    source: https://claude.com/pricing
+    checked: 2026-12-10
+  - aliases:
+      - Anthropic
+    per: user
+    currency: EUR
+    period: month
+    coverage: partial
+    gap: *a1
+    service: Claude
+    plan: Pro
+    price: 21.78
+    billing: monthly
+    vat: included
+    source: https://claude.com/pricing
+    checked: 2026-12-10
+  - aliases:
+      - Anthropic
+    per: user
+    currency: EUR
+    period: month
+    coverage: partial
+    gap: *a1
+    service: Claude
+    plan: Team
+    min_users: 2
+    price: 22
+    billing: annual
+    vat: included
+    source: https://claude.com/pricing
+    checked: 2026-12-10
+  - aliases:
+      - Anthropic
+    per: user
+    currency: EUR
+    period: month
+    coverage: partial
+    gap: *a1
+    service: Claude
+    plan: Team
+    min_users: 2
+    price: 25.46
+    billing: monthly
+    vat: included
+    source: https://claude.com/pricing
+    checked: 2026-12-10
+  - aliases:
+      - Mistral
+      - Mistral Le Chat
+    per: user
+    currency: EUR
+    period: month
+    coverage: partial
+    gap: *a1
+    service: Le Chat
+    plan: Pro
+    price: 18.14
+    billing: monthly
+    vat: included
+    source: https://mistral.ai/pricing
+    checked: 2026-12-10
+  - aliases:
+      - Mistral
+      - Mistral Le Chat
+    per: user
+    currency: EUR
+    period: month
+    coverage: partial
+    gap: *a1
+    service: Le Chat
+    plan: Team
+    min_users: 2
+    price: 30.24
+    billing: monthly
+    vat: included
+    source: https://mistral.ai/pricing
+    checked: 2026-12-10
+fits:
+  es:
+    - Equipos que quieren un asistente común sin una suscripción por persona
+    - Elegir dónde van las conversaciones (un proveedor europeo, o un modelo en vuestro equipo)
+    - Asistentes preparados para documentos y para elegir apps
+  en:
+    - Teams who want one shared assistant without a subscription per person
+    - Choosing where conversations go (a European provider, or a model on your own machine)
+    - Ready-made assistants for documents and for choosing apps
+does_not_fit:
+  es:
+    - El modelo se paga aparte al proveedor, según el uso
+    - Un modelo en vuestro propio equipo necesita mucha más memoria y una tarjeta gráfica que un mini PC no tiene
+  en:
+    - The model is paid to the provider separately, by use
+    - A model on your own machine needs far more memory and a graphics card than a mini PC has
+needs:
+  ram_mb: 500
+  disk_gb: 2
+  public_internet: true
+  note:
+    es: internet para llegar al proveedor de IA, salvo con un modelo local
+    en: internet to reach the AI provider, unless the model is local
+sign_in: oidc
+mobile:
+  es: "Sin app: la web funciona en el móvil"
+  en: "No app: the website works on the phone"
+licence: MIT
+upstream: https://github.com/danny-avila/LibreChat
+maintainer_country: USA (LibreChat)

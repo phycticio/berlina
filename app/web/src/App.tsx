@@ -3,6 +3,7 @@ import { go } from './nav';
 import { api, logout, setCsrf, usedPasskey, type Me } from './api';
 import { Account } from './pages/Account';
 import { Activity } from './pages/Activity';
+import { Requests } from './pages/Requests';
 import { Bookmarks } from './pages/Bookmarks';
 import { ContainerPage } from './pages/Container';
 import { Containers } from './pages/Containers';
@@ -40,7 +41,8 @@ const ROUTES: Route[] = [
   { path: '/volumes', label: 'Volumes', admin: true, section: 'Docker', render: () => <Volumes /> },
   { path: '/sites', label: 'Sites', admin: true, render: () => <Sites /> },
   { path: '/users', label: 'People', admin: true, render: (me) => <Users me={me} /> },
-  { path: '/activity', label: 'Activity', admin: true, render: () => <Activity /> },
+  { path: '/activity', label: 'Activity', admin: true, section: 'Activity', render: () => <Activity /> },
+  { path: '/requests', label: 'Requests', admin: true, section: 'Activity', render: () => <Requests /> },
   { path: '/account', label: 'Account', render: (me) => <Account me={me} /> },
 ];
 

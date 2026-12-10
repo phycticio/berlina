@@ -1,0 +1,30 @@
+# What running Berlina costs, against which the market weighs subscriptions (app/server/catalog.ts,
+# estimate_savings). Checked like every price in the catalog: scripts/catalog-check.mjs fails after six months.
+# The upkeep plan's price is not here: each install sets it (modules.charlie.market.support in berlina.yaml).
+
+hardware:
+  # A quiet mini PC that runs the core, Kuma and Charlie with room to spare (16 GB, 512 GB SSD).
+  name: Mini PC Intel N150, 16 GB, 512 GB SSD (Blossom, PcComponentes)
+  price: 299.90
+  currency: EUR
+  vat: unknown              # the page doesn't say; Spanish shops normally show prices with IVA
+  source: https://www.pccomponentes.com/mini-pc-blossom-intel-n150-16gb-512gb-ssd-windows-11-doble-pantalla-vesa
+  checked: 2026-12-10
+  years: 4                  # spread over four years
+  watts: 10
+  watts_basis:
+    es: estimado; para este tipo de equipo el fabricante GEEKOM declara 6 W en reposo y 15 W con carga
+    en: estimated; for this class of machine GEEKOM states 6 W idle and 15 W under load
+
+electricity:
+  eur_kwh: 0.22
+  covers:
+    es: PVPC, precio medio del kWh en noviembre de 2026 antes de impuestos, sin el término de potencia (OCU); el más alto de los últimos doce meses
+    en: PVPC (Spain's regulated tariff), average price per kWh in November 2026 before taxes, without the power term (OCU); the highest of the last twelve months
+  source: https://www.ocu.org/vivienda-y-energia/gas-luz/informe/precio-luz
+  checked: 2026-12-10
+
+usd_to_eur:
+  rate: 0.9191              # 1 / 1.0880, the ECB's reference rate of 2026-12-09
+  source: https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/eurofxref-graph-usd.en.html
+  checked: 2026-12-10

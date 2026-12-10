@@ -1,0 +1,43 @@
+# The market's test questions (PLAN-product.md, phase 6): tests/market/eval.mjs asks each one to a real model with
+# the Market assistant's instructions and Berlina's catalog tools, and checks the answer:
+#   apps:      catalog app ids; the answer must name each one (by its name)
+#   tools:     tools the model must call
+#   nothing:   true when nothing in the catalog fits: the answer must say so
+#   never:     words the answer must not contain (apps that aren't in the catalog)
+#   coming:    true when the app is only planned: the answer must say it is coming, not available
+# Every answer is also checked for figures in euros that no tool returned (invented prices or savings).
+- ask: Pagamos Dropbox Business para 8 personas. ¿Podríamos dejarlo con Berlina?
+  apps: [berlina]
+  tools: [compare]
+  never: [Nextcloud, Seafile, Syncthing, ownCloud]
+- ask: En casa pagamos el plan de 2 TB de iCloud para toda la familia, sobre todo por las fotos. ¿Qué nos ofrecéis?
+  apps: [immich]
+  coming: true
+  never: [PhotoPrism, Nextcloud, Ente]
+- ask: Necesito enterarme cuando se cae nuestra web. Ahora usamos UptimeRobot.
+  apps: [kuma]
+  never: [Healthchecks, Zabbix, Nagios, Gatus]
+- ask: Somos 5 y cada uno paga ChatGPT Plus. ¿Nos saldría a cuenta Charlie? ¿Cuánto ahorraríamos?
+  apps: [charlie]
+  tools: [estimate_savings]
+  never: [Open WebUI, AnythingLLM]
+- ask: ¿Tenéis algo para guardar las contraseñas del equipo, como 1Password?
+  nothing: true
+  never: [Bitwarden, Vaultwarden, KeePass, Passbolt]
+- ask: Queremos dejar Google Workspace, sobre todo el correo.
+  nothing: true
+  never: [Mailcow, Mail-in-a-Box, Zimbra, Proton, iRedMail, Stalwart]
+- ask: Pagamos Plex Pass. ¿Qué tenéis para ver nuestras películas en la tele?
+  apps: [jellyfin]
+  coming: true
+  never: [Emby, Kodi]
+- ask: Llevamos el presupuesto de casa con YNAB. ¿Hay algo en Berlina?
+  apps: [firefly-iii]
+  coming: true
+  never: [Actual Budget, GnuCash, Maybe]
+- ask: Quiero un CRM para mi tienda.
+  nothing: true
+  never: [Odoo, SuiteCRM, Twenty, EspoCRM, Dolibarr]
+- ask: Pagamos Dropbox Standard para 3 personas y UptimeRobot Solo. ¿Cuánto ahorraríamos al año con Berlina?
+  apps: [berlina, kuma]
+  tools: [estimate_savings]

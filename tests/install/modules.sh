@@ -4,6 +4,8 @@
 #   factors, Kuma opens with no second login → a backup reports to Kuma → `berlina app add charlie` → Charlie signs
 #   in through Berlina (OIDC), its provider and starter assistants loaded → Kuma watches Charlie too → install again
 #   changes nothing → backup, lose Charlie's accounts, restore → app remove / add keeps the data, --purge doesn't.
+# Charlie's provider is tests/install/fake-ai.mjs (no key, no real model): it calls the market's catalog tools, so
+# the Market assistant is checked end to end (LibreChat → Berlina's catalog over MCP → an install request).
 # Needs: $REL (scripts/release.sh output), $IMAGE_TAR (docker save of its app image), the test names in /etc/hosts.
 #   sudo REL=/tmp/rel IMAGE_TAR=/tmp/rel/app.tar bash tests/install/modules.sh
 set -euo pipefail
@@ -73,7 +75,7 @@ berlina backup >/tmp/m3.log 2>&1 || { cat /tmp/m3.log; fail "backup"; }
 grep -q 'Uptime Kuma' /tmp/m3.log && [ "$(kuma_sql "SELECT count(*) FROM heartbeat h JOIN monitor m ON m.id = h.monitor_id WHERE m.type = 'push' AND h.status = 1")" -ge 1 ] && pass "the backups monitor got its heartbeat" || fail "no heartbeat"
 
 echo "== 4. berlina app add charlie"
-berlina app add charlie --ai-provider openai-compatible --ai-url http://ai.invalid/v1 --ai-model test-model --ai-key-file /root/ai.key >/tmp/m4.log 2>&1 || { tail -40 /tmp/m4.log; fail "app add charlie"; }
+berlina app add charlie --ai-provider openai-compatible --ai-url http://ai.example.test:8099/v1 --ai-model test-model --ai-key-file /root/ai.key >/tmp/m4.log 2>&1 || { tail -40 /tmp/m4.log; fail "app add charlie"; }
 sign_in   # adding an app restarts Authelia (its configuration changed), which ends the sessions
 for c in berlina_charlie berlina_charlie_mongodb; do [ "$(docker inspect -f '{{.State.Health.Status}}' $c)" = healthy ] || fail "$c not healthy"; done
 pass "Charlie and its database healthy"
@@ -86,12 +88,41 @@ refresh=$(chat -X POST https://chat.example.test/api/auth/refresh)
 TOKEN=$(jq -r .token <<<"$refresh")
 chat -H "Authorization: Bearer $TOKEN" https://chat.example.test/api/endpoints | jq -e 'has("AI")' >/dev/null && pass "the provider's endpoint is there" || fail "endpoints: $(chat -H "Authorization: Bearer $TOKEN" https://chat.example.test/api/endpoints | head -c 300)"
 specs=$(chat -H "Authorization: Bearer $TOKEN" https://chat.example.test/api/config | jq -r '[.modelSpecs.list[].name] | join(",")')
-[ "$specs" = assistant,documents ] && pass "starter assistants: $specs" || fail "modelSpecs: $specs"
+[ "$specs" = assistant,documents,market ] && pass "starter assistants: $specs" || fail "modelSpecs: $specs"
 [ "$(kuma_sql "SELECT count(*) FROM monitor WHERE name = 'Charlie'")" = 1 ] && pass "Kuma watches Charlie too"
 [ "$(curl -sS --cacert $CA -o /dev/null -w '%{http_code}' -A "$UA" https://chat.example.test/api/convos)" = 401 ] && pass "no session, no Charlie (401)" || fail "Charlie answers without a session"
 
+echo "== 4b. the Market assistant: Berlina's catalog over MCP"
+[ "$(curl -sS --cacert $CA -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' https://berlina.example.test/mcp/catalog)" = 401 ] && pass "the catalog needs Charlie's token (401 without it)" || fail "the catalog answers without the token"
+tools=$(chat -H "Authorization: Bearer $TOKEN" https://chat.example.test/api/mcp/tools)
+grep -q search_apps <<<"$tools" && grep -q request_install <<<"$tools" && pass "Charlie sees the catalog's tools" || fail "MCP tools: $(head -c 400 <<<"$tools")"
+# The "model": a small server on Charlie's network, by the name the provider settings use.
+AI_LOG=/tmp/fake-ai; mkdir -p $AI_LOG; rm -f $AI_LOG/requests.jsonl
+docker run -d --name fake-ai --user 0 --network berlina_charlie --network-alias ai.example.test -v "$PWD:/t:ro" -v $AI_LOG:/log --entrypoint node "$(app_image)" /t/fake-ai.mjs 8099 /log/requests.jsonl >/dev/null
+sleep 2
+market() { # TEXT: one message to the Market assistant, as Charlie's web page sends it
+  jq -n --arg t "$1" --arg id "$(cat /proc/sys/kernel/random/uuid)" '{text:$t, sender:"User", isCreatedByUser:true, messageId:$id,
+    parentMessageId:"00000000-0000-0000-0000-000000000000", conversationId:null, endpoint:"AI", endpointType:"custom", model:"test-model", spec:"market"}' |
+    chat -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data-binary @- https://chat.example.test/api/agents/chat/AI
+}
+wait_log() { # JQ-FILTER: until a request to the "model" matches it (60 s)
+  for _ in $(seq 60); do [ -s $AI_LOG/requests.jsonl ] && jq -se "any(.[]; $1)" $AI_LOG/requests.jsonl >/dev/null && return 0; sleep 1; done; return 1
+}
+said=$(market 'Queremos saber cuándo se cae nuestra web; ahora usamos UptimeRobot')
+wait_log '.tools | any(contains("search_apps"))' && pass "the Market assistant offers the model the catalog's tools" || { echo "$said"; cat $AI_LOG/requests.jsonl 2>/dev/null | tail -3; docker logs --tail 40 berlina_charlie; fail "no request with the catalog's tools"; }
+wait_log '.system | contains("estimate_savings")' && pass "with the Market assistant's instructions" || fail "instructions: $(jq -r .system $AI_LOG/requests.jsonl | head -c 300)"
+wait_log '.roles[-1] == "tool" and (.last | contains("Uptime Kuma"))' && pass "the model's search_apps call came back from Berlina's catalog with Uptime Kuma" || { tail -2 $AI_LOG/requests.jsonl; docker logs --tail 40 berlina_charlie; fail "no catalog result"; }
+market 'INSTALL: Kuma, por favor' >/dev/null
+lead() { docker exec berlina_app node --disable-warning=ExperimentalWarning -e '
+  const { DatabaseSync } = require("node:sqlite");
+  const r = new DatabaseSync("/data/berlina.sqlite", { readOnly: true }).prepare("SELECT email, apps_json FROM leads").all();
+  console.log(r.map((x) => x.email + " " + x.apps_json).join("\n"))'; }
+for _ in $(seq 60); do [ -n "$(lead)" ] && break; sleep 1; done
+[ "$(lead)" = 'tester@example.test ["kuma"]' ] && pass "an install request reached Berlina, from tester@example.test (LibreChat says who asks)" || { lead; tail -2 $AI_LOG/requests.jsonl; fail "no install request in Berlina"; }
+docker rm -f fake-ai >/dev/null
+
 echo "== 5. install again: nothing changes"
-snap() { docker ps -a --format '{{.Names}} {{.ID}}' | sort; sha256sum /opt/berlina/compose.override.yaml /opt/berlina/authelia/generated/configuration.yml /opt/berlina/modules/*/generated/* /etc/berlina/berlina.yaml; find /var/lib/berlina/secrets -type f -exec sha256sum {} + | sort; kuma_sql "SELECT count(*) FROM monitor"; }
+snap() { docker ps -a --format '{{.Names}} {{.ID}}' | sort; sha256sum /opt/berlina/compose.override.yaml /opt/berlina/authelia/generated/configuration.yml /etc/berlina/berlina.yaml; find /opt/berlina/modules -path '*/generated/*' -type f -exec sha256sum {} + | sort; find /var/lib/berlina/secrets -type f -exec sha256sum {} + | sort; kuma_sql "SELECT count(*) FROM monitor"; }
 snap >/tmp/before
 berlina install >/tmp/m5.log 2>&1 || { tail -30 /tmp/m5.log; fail "install again"; }
 snap >/tmp/after
@@ -110,7 +141,7 @@ echo "== 7. app remove / add / remove --purge"
 berlina app remove charlie >/tmp/m7.log 2>&1 || { cat /tmp/m7.log; fail "app remove"; }
 [ -z "$(docker ps -aq --filter name=berlina_charlie)" ] && docker volume inspect berlina_charlie_mongo >/dev/null && pass "Charlie removed, its data kept"
 ! grep -q 'charlie:' /etc/berlina/berlina.yaml && grep -q 'kuma:' /etc/berlina/berlina.yaml && pass "settings: charlie out, kuma still in"
-berlina app add charlie --ai-provider openai-compatible --ai-url http://ai.invalid/v1 --ai-model test-model --ai-key-file /root/ai.key >/tmp/m7b.log 2>&1 || { tail -30 /tmp/m7b.log; fail "app add again"; }
+berlina app add charlie --ai-provider openai-compatible --ai-url http://ai.example.test:8099/v1 --ai-model test-model --ai-key-file /root/ai.key >/tmp/m7b.log 2>&1 || { tail -30 /tmp/m7b.log; fail "app add again"; }
 [ "$(mongo 'db.users.countDocuments({ email: "tester@example.test" })')" = 1 ] && pass "added again: the account was kept"
 berlina app remove kuma --purge >/tmp/m7c.log 2>&1 || { cat /tmp/m7c.log; fail "remove --purge"; }
 ! docker volume inspect berlina_kuma_data >/dev/null 2>&1 && [ ! -e /var/lib/berlina/secrets/kuma ] && pass "kuma --purge: its volume and secrets are gone"

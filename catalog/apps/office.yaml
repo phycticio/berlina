@@ -1,0 +1,224 @@
+# Oficina en línea in Berlina's catalog (scripts/catalog.mjs describes the fields; scripts/catalog-check.mjs checks them).
+# Every price: the vendor's page it was read from and the day it was checked.
+id: office
+name: Oficina en línea
+category:
+  es: Documentos
+  en: Documents
+status: planned
+module: office
+description:
+  es: Documentos, hojas de cálculo y presentaciones en el navegador, editados a la vez por varias personas (Collabora Online u ONLYOFFICE Docs, por decidir).
+  en: Documents, spreadsheets and presentations in the browser, edited by several people at once (Collabora Online or ONLYOFFICE Docs, to be decided).
+keywords:
+  - documentos
+  - word
+  - excel
+  - powerpoint
+  - hoja de cálculo
+  - presentaciones
+  - ofimática
+  - editar
+  - office
+  - documents
+  - spreadsheets
+  - presentations
+  - workspace
+  - docs
+replaces:
+  - service: Google Workspace
+    plan: Business Starter
+    aliases: &a1
+      - Google Docs
+      - G Suite
+    per: user
+    currency: EUR
+    vat: excluded
+    source: https://workspace.google.com/pricing?hl=es
+    coverage: partial
+    gap: &a2
+      es: sustituye los documentos, hojas de cálculo y presentaciones; no el correo, el calendario ni las videollamadas
+      en: replaces documents, spreadsheets and presentations; not email, calendar or video calls
+    price: 6.8
+    period: month
+    billing: annual
+    checked: 2026-12-10
+  - service: Google Workspace
+    plan: Business Starter
+    aliases: *a1
+    per: user
+    currency: EUR
+    vat: excluded
+    source: https://workspace.google.com/pricing?hl=es
+    coverage: partial
+    gap: *a2
+    price: 8.1
+    period: month
+    billing: monthly
+    checked: 2026-12-10
+  - service: Google Workspace
+    plan: Business Standard
+    aliases: &a3
+      - Google Docs
+      - G Suite
+    per: user
+    currency: EUR
+    vat: excluded
+    source: https://workspace.google.com/pricing?hl=es
+    coverage: partial
+    gap: *a2
+    price: 13.6
+    period: month
+    billing: annual
+    checked: 2026-12-10
+  - service: Google Workspace
+    plan: Business Standard
+    aliases: *a3
+    per: user
+    currency: EUR
+    vat: excluded
+    source: https://workspace.google.com/pricing?hl=es
+    coverage: partial
+    gap: *a2
+    price: 16.2
+    period: month
+    billing: monthly
+    checked: 2026-12-10
+  - service: Microsoft 365
+    plan: Business Basic
+    aliases: &a4
+      - Office 365
+    per: user
+    currency: EUR
+    vat: excluded
+    source: https://www.microsoft.com/es-es/microsoft-365/business/with-teams-plans-and-pricing
+    coverage: partial
+    gap: *a2
+    price: 6.07
+    period: month
+    billing: annual
+    checked: 2026-12-10
+  - service: Microsoft 365
+    plan: Business Basic
+    aliases: *a4
+    per: user
+    currency: EUR
+    vat: excluded
+    source: https://www.microsoft.com/es-es/microsoft-365/business/with-teams-plans-and-pricing
+    coverage: partial
+    gap: *a2
+    price: 7.28
+    period: month
+    billing: monthly
+    checked: 2026-12-10
+  - service: Microsoft 365
+    plan: Business Standard
+    aliases: &a5
+      - Office 365
+    per: user
+    currency: EUR
+    vat: excluded
+    source: https://www.microsoft.com/es-es/microsoft-365/business/with-teams-plans-and-pricing
+    coverage: partial
+    gap: *a2
+    price: 12.13
+    period: month
+    billing: annual
+    checked: 2026-12-10
+  - service: Microsoft 365
+    plan: Business Standard
+    aliases: *a5
+    per: user
+    currency: EUR
+    vat: excluded
+    source: https://www.microsoft.com/es-es/microsoft-365/business/with-teams-plans-and-pricing
+    coverage: partial
+    gap: *a2
+    price: 14.56
+    period: month
+    billing: monthly
+    checked: 2026-12-10
+  - service: Microsoft 365
+    plan: Personal
+    aliases:
+      - Office 365
+    per: user
+    price: 99
+    currency: EUR
+    period: year
+    billing: annual
+    vat: unknown
+    source: https://www.microsoft.com/es-es/microsoft-365/buy/compare-all-microsoft-365-products
+    coverage: partial
+    gap: *a2
+    checked: 2026-12-10
+  - service: Microsoft 365
+    plan: Personal
+    aliases:
+      - Office 365
+    per: user
+    price: 10
+    currency: EUR
+    period: month
+    billing: monthly
+    vat: unknown
+    source: https://www.microsoft.com/es-es/microsoft-365/buy/compare-all-microsoft-365-products
+    coverage: partial
+    gap: *a2
+    checked: 2026-12-10
+  - service: Microsoft 365
+    plan: Familia
+    aliases:
+      - Office 365
+      - Microsoft 365 Family
+    per: account
+    users: 6
+    price: 129
+    currency: EUR
+    period: year
+    billing: annual
+    vat: unknown
+    source: https://www.microsoft.com/es-es/microsoft-365/buy/compare-all-microsoft-365-products
+    coverage: partial
+    gap: *a2
+    checked: 2026-12-10
+  - service: Microsoft 365
+    plan: Familia
+    aliases:
+      - Office 365
+      - Microsoft 365 Family
+    per: account
+    users: 6
+    price: 13
+    currency: EUR
+    period: month
+    billing: monthly
+    vat: unknown
+    source: https://www.microsoft.com/es-es/microsoft-365/buy/compare-all-microsoft-365-products
+    coverage: partial
+    gap: *a2
+    checked: 2026-12-10
+fits:
+  es:
+    - Editar a la vez documentos y hojas de cálculo del equipo
+    - Abrir y guardar archivos de Word, Excel y PowerPoint
+  en:
+    - Editing the team's documents and spreadsheets together
+    - Opening and saving Word, Excel and PowerPoint files
+does_not_fit:
+  es:
+    - No incluye correo, calendario ni videollamadas
+    - Sus ediciones gratuitas limitan cuántas personas editan a la vez
+  en:
+    - It doesn't include email, calendar or video calls
+    - Their free editions limit how many people edit at once
+needs:
+  ram_mb: 2048
+  disk_gb: 5
+sign_in: oidc
+mobile:
+  es: Apps móviles del proyecto elegido
+  en: The chosen project's mobile apps
+licence: MPL-2.0 o AGPL-3.0
+upstream: https://www.collaboraonline.com/
+maintainer_country: Reino Unido o Letonia

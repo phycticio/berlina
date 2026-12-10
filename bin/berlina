@@ -183,6 +183,7 @@ wizard() {
     MODULES=$(answer MODULES); KUMA_HOST=$(answer KUMA_HOST); CHARLIE_HOST=$(answer CHARLIE_HOST)
     AI_PROVIDER=$(answer AI_PROVIDER); AI_MODEL=$(answer AI_MODEL); AI_URL=$(answer AI_URL)
     if [ -n "$(answer AI_KEY_FILE)" ]; then AI_KEY=$(<"$(answer AI_KEY_FILE)"); fi
+    MARKET_LEADS_TO=$(answer MARKET_LEADS_TO); MARKET_SUPPORT_EUR=$(answer MARKET_SUPPORT_EUR)
   else
     t 'Responde unas preguntas; lo que va entre corchetes es la respuesta si pulsas Intro.' 'Answer a few questions; what is in brackets is the answer if you press Enter.' >"$TTY"; echo >"$TTY"
     ask DOMAIN "$(t 'Dominio (p. ej. miempresa.es)' 'Domain (e.g. mycompany.com)')"
@@ -316,6 +317,14 @@ modules_yaml() { # the modules section of berlina.yaml, from the answers
     echo "      provider: $AI_PROVIDER"
     if [ -n "${AI_MODEL:-}" ]; then echo "      models: [$(yaml_str "$AI_MODEL")]"; fi
     if [ -n "${AI_URL:-}" ]; then echo "      url: $(yaml_str "$AI_URL")"; fi
+    if [ -n "${MARKET_LEADS_TO:-}${MARKET_SUPPORT_EUR:-}" ]; then
+      echo "    market:"
+      if [ -n "${MARKET_LEADS_TO:-}" ]; then echo "      leads_to: [$(yaml_str "$MARKET_LEADS_TO")]"; fi
+      if [ -n "${MARKET_SUPPORT_EUR:-}" ]; then
+        [[ $MARKET_SUPPORT_EUR =~ ^[0-9]+([.][0-9]{1,2})?$ ]] || die "$(t 'MARKET_SUPPORT_EUR debe ser un precio en euros, p. ej. 40' 'MARKET_SUPPORT_EUR must be a price in euros, e.g. 40')"
+        echo "      support: { eur_month: $MARKET_SUPPORT_EUR }"
+      fi
+    fi
   fi
 }
 
@@ -570,6 +579,7 @@ save_answers() { # what the wizard asked, without passwords, so a re-run or a co
     echo "SMTP_HOST=${SMTP_HOST:-}"; echo "SMTP_PORT=${SMTP_PORT:-}"; echo "SMTP_FROM=${SMTP_FROM:-}"; echo "SMTP_USER=${SMTP_USER:-}"
     echo "MODULES=${MODULES:-}"; echo "KUMA_HOST=${KUMA_HOST:-}"; echo "CHARLIE_HOST=${CHARLIE_HOST:-}"
     echo "AI_PROVIDER=${AI_PROVIDER:-}"; echo "AI_MODEL=${AI_MODEL:-}"; echo "AI_URL=${AI_URL:-}"
+    echo "MARKET_LEADS_TO=${MARKET_LEADS_TO:-}"; echo "MARKET_SUPPORT_EUR=${MARKET_SUPPORT_EUR:-}"
   } >"$ETC/answers.env"
   chmod 600 "$ETC/answers.env"
 }

@@ -5,7 +5,7 @@ dist/
 .DS_Store
 PRIVATE.md
 # This server's settings and the files generated from them (scripts/config.mjs)
-berlina.yaml
+/berlina.yaml
 compose.override.yaml
 .config.env
 authelia/generated/
