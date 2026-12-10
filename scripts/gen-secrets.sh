@@ -56,6 +56,13 @@ for c in ${BERLINA_OIDC_CLIENTS:-}; do
   chmod 600 "$BASE/$c"/*
 done
 
+# Each module's own secrets (modules/<id>/hooks/secrets.sh, sourced: they use make and BASE).
+for m in ${BERLINA_MODULES:-}; do
+  f="$(dirname "$0")/../modules/$m/hooks/secrets.sh"
+  # shellcheck source=/dev/null
+  if [ -f "$f" ]; then . "$f"; fi
+done
+
 chmod 600 "$A"/* "$P"/*
 # Caddy with proxy.tls internal: Berlina's own certificate authority. Caddy signs each site's certificate with
 # it; the app trusts root.crt (public), and people install it on their devices for a private network.

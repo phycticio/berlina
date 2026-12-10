@@ -13,6 +13,9 @@
 #   sudo berlina doctor          every check, changes nothing
 #   sudo berlina support-bundle  a report to send for help (no secrets)
 #   sudo berlina uninstall [--purge [--purge-backups]] [--yes]
+#   sudo berlina app list
+#   sudo berlina app add kuma|charlie [--host H] [--ai-provider P --ai-model M --ai-url U --ai-key-file F]
+#   sudo berlina app remove kuma|charlie [--purge]     (--purge deletes its data too)
 #
 # Where things are:
 #   /opt/berlina                 this release's code and the files generated from the settings
@@ -177,6 +180,9 @@ wizard() {
     SMTP_HOST=$(answer SMTP_HOST); SMTP_PORT=$(answer SMTP_PORT); SMTP_FROM=$(answer SMTP_FROM); SMTP_USER=$(answer SMTP_USER)
     if [ -n "$(answer ADMIN_PASSWORD_FILE)" ]; then ADMIN_PASSWORD=$(<"$(answer ADMIN_PASSWORD_FILE)"); fi
     if [ -n "$(answer SMTP_PASSWORD_FILE)" ]; then SMTP_PASSWORD=$(<"$(answer SMTP_PASSWORD_FILE)"); fi
+    MODULES=$(answer MODULES); KUMA_HOST=$(answer KUMA_HOST); CHARLIE_HOST=$(answer CHARLIE_HOST)
+    AI_PROVIDER=$(answer AI_PROVIDER); AI_MODEL=$(answer AI_MODEL); AI_URL=$(answer AI_URL)
+    if [ -n "$(answer AI_KEY_FILE)" ]; then AI_KEY=$(<"$(answer AI_KEY_FILE)"); fi
   else
     t 'Responde unas preguntas; lo que va entre corchetes es la respuesta si pulsas Intro.' 'Answer a few questions; what is in brackets is the answer if you press Enter.' >"$TTY"; echo >"$TTY"
     ask DOMAIN "$(t 'Dominio (p. ej. miempresa.es)' 'Domain (e.g. mycompany.com)')"
@@ -225,6 +231,14 @@ wizard() {
       ask SMTP_USER "$(t 'Usuario SMTP' 'SMTP username')"
       ask_secret SMTP_PASSWORD "$(t 'Contraseña SMTP' 'SMTP password')"
     fi
+    echo >"$TTY"
+    t 'Aplicaciones (también después: sudo berlina app add kuma|charlie).' 'Apps (also later: sudo berlina app add kuma|charlie).' >"$TTY"; echo >"$TTY"
+    MODULES=""
+    if yes_no "$(t "Uptime Kuma: comprueba que todo responde y avisa por email (status.$DOMAIN)" "Uptime Kuma: checks that everything answers and alerts by email (status.$DOMAIN)")" y; then MODULES=kuma; fi
+    if yes_no "$(t "Charlie: asistente de IA (chat.$DOMAIN; usa unos 500 MB de memoria)" "Charlie: AI assistant (chat.$DOMAIN; uses about 500 MB of memory)")" n; then
+      MODULES="${MODULES:+$MODULES,}charlie"
+      ask_ai
+    fi
   fi
 
   # Checks (the settings file is checked again, in full, by config.mjs)
@@ -242,6 +256,84 @@ wizard() {
   BACKUP_REPO=${BACKUP_REPO:-$CONTROL/backups/restic}
   [[ $BACKUP_REPO == /* || $BACKUP_REPO == s3:https://* ]] || die "$(t 'BACKUP_REPO: una carpeta absoluta o s3:https://…' 'BACKUP_REPO: an absolute folder or s3:https://…')"
   [ -z "${SMTP_HOST:-}" ] || valid_email "${SMTP_FROM:-}" || die "$(t 'Remitente SMTP no válido' 'Not a valid SMTP sender')"
+  check_modules
+}
+
+# ---------------------------------------------------------------- modules (modules/<id>: Kuma, Charlie)
+
+has_module() { [[ ",${MODULES:-}," == *",$1,"* ]]; }
+default_model() { case "$1" in mistral) echo mistral-medium-latest ;; openai) echo gpt-5.4-mini ;; anthropic) echo claude-sonnet-5-5 ;; esac; }
+
+ask_ai() { # Charlie's AI provider; nothing is chosen for the person
+  printf '%s\n' "$(t 'Proveedor de IA (lo que se escribe en Charlie se envía a él):' 'AI provider (what people write in Charlie is sent to it):')" \
+    "  1) Mistral — $(t 'Francia, UE' 'France, EU')" "  2) OpenAI — $(t 'EE. UU.' 'USA')" "  3) Anthropic — $(t 'EE. UU.' 'USA')" \
+    "  4) $(t 'Otro compatible con la API de OpenAI (una URL)' 'Another OpenAI-compatible API (a URL)')" \
+    "  5) Ollama — $(t 'modelos en una máquina tuya; nada sale de ella' 'models on a machine of yours; nothing leaves it')" \
+    "  6) $(t 'Ninguno por ahora (Charlie no podrá responder)' "None for now (Charlie can't answer yet)")" >"$TTY"
+  local c=""
+  while [[ ! $c =~ ^[1-6]$ ]]; do ask c "$(t 'Elige 1-6' 'Choose 1-6')"; done
+  AI_PROVIDER=$(echo "mistral openai anthropic openai-compatible ollama none" | cut -d' ' -f"$c")
+  case "$AI_PROVIDER" in
+    openai-compatible) ask AI_URL "$(t 'URL de la API (termina en /v1)' 'API URL (ends in /v1)')" ;;
+    ollama) ask AI_URL "$(t 'URL de Ollama' 'Ollama URL')" "http://host.docker.internal:11434/v1" ;;
+  esac
+  [ "$AI_PROVIDER" = none ] || ask AI_MODEL "$(t 'Modelo' 'Model')" "$(default_model "$AI_PROVIDER")"
+  case "$AI_PROVIDER" in mistral | openai | anthropic | openai-compatible) ask_secret AI_KEY "$(t 'Clave de la API' 'API key')" ;; esac
+}
+
+check_modules() {
+  MODULES=${MODULES// /}
+  local m
+  for m in ${MODULES//,/ }; do [ -f "$CODE/modules/$m/module.mjs" ] || die "MODULES: $(t 'no existe la aplicación' 'no such app') '$m' ($(ls "$CODE/modules" | tr '\n' ' '))"; done
+  KUMA_HOST=${KUMA_HOST:-status.$DOMAIN}; KUMA_HOST=${KUMA_HOST,,}
+  CHARLIE_HOST=${CHARLIE_HOST:-chat.$DOMAIN}; CHARLIE_HOST=${CHARLIE_HOST,,}
+  has_module kuma && { valid_host "$KUMA_HOST" && [[ $KUMA_HOST == *".$DOMAIN" ]] || die "KUMA_HOST: $(t "debe ser un nombre dentro de $DOMAIN" "must be a name under $DOMAIN")"; }
+  if has_module charlie; then
+    valid_host "$CHARLIE_HOST" || die "CHARLIE_HOST: $CHARLIE_HOST?"
+    AI_PROVIDER=${AI_PROVIDER:-none}
+    case "$AI_PROVIDER" in
+      mistral | openai | anthropic | none) ;;
+      openai-compatible | ollama) [[ ${AI_URL:-} =~ ^https?://[^[:space:]\"\'$]+$ ]] || die "AI_URL: $(t 'falta la URL (http://… o https://…)' 'the URL is missing (http://… or https://…)')"
+        [ -n "${AI_MODEL:-}" ] || die "AI_MODEL: $(t 'di qué modelo usar' 'name the model to use')" ;;
+      *) die "AI_PROVIDER: mistral | openai | anthropic | openai-compatible | ollama | none" ;;
+    esac
+  fi
+  return 0
+}
+
+modules_yaml() { # the modules section of berlina.yaml, from the answers
+  [ -n "${MODULES:-}" ] || return 0
+  echo "modules:"
+  if has_module kuma; then
+    echo "  kuma:"
+    echo "    host: $KUMA_HOST"
+    if [ -n "${SMTP_HOST:-}" ]; then echo "    alerts_to: [$(yaml_str "$ADMIN_EMAIL")]"; fi
+  fi
+  if has_module charlie; then
+    echo "  charlie:"
+    echo "    host: $CHARLIE_HOST"
+    echo "    ai:"
+    echo "      provider: $AI_PROVIDER"
+    if [ -n "${AI_MODEL:-}" ]; then echo "      models: [$(yaml_str "$AI_MODEL")]"; fi
+    if [ -n "${AI_URL:-}" ]; then echo "      url: $(yaml_str "$AI_URL")"; fi
+  fi
+}
+
+module_hook() { # ID HOOK [ARGS…]: modules/<id>/hooks/<hook>.sh, when the module has one
+  local f="$CODE/modules/$1/hooks/$2.sh"
+  [ -f "$f" ] || return 0
+  CODE="$CODE" CONTROL="$CONTROL" APP_IMAGE="$(app_image)" bash "$f" "${@:3}"
+}
+
+modules_after_start() { # a restored database back in (after a restore), then each module's setup
+  local m
+  for m in ${BERLINA_MODULES:-}; do
+    if [ -d "$CONTROL/module-restore/$m" ]; then module_hook "$m" restore "$CONTROL/module-restore/$m" 2>&1 | sed 's/^/  /'; fi
+    if ! module_hook "$m" post-install 2>&1 | sed 's/^/  /'; then
+      warn "$(t "La puesta a punto de $m falló (el resto funciona): sudo berlina install para reintentarlo" "Setting up $m failed (the rest works): sudo berlina install to try again")"
+    fi
+  done
+  rm -rf "$CONTROL/module-restore"
 }
 
 write_settings() {
@@ -271,6 +363,7 @@ write_settings() {
     echo "site:"
     echo "  url: https://$BERLINA_HOST"
     echo "  timezone: $(yaml_str "$TZ_NAME")"
+    echo "  language: $UI_LANG"
     echo "  sign_in:"
     echo "    - domain: $DOMAIN"
     echo "      url: https://$AUTH_HOST"
@@ -296,6 +389,7 @@ write_settings() {
     echo "  time: \"03:30\""
     echo "  keep: { daily: 7, weekly: 4, monthly: 12 }"
     echo "  drives: [${BACKUP_DRIVES//,/, }]"
+    modules_yaml
   } >"$SETTINGS.tmp"
   chmod 600 "$SETTINGS.tmp"; mv "$SETTINGS.tmp" "$SETTINGS"
   ok "$SETTINGS"
@@ -335,6 +429,12 @@ secrets() {
   step "$(t 'Secretos' 'Secrets')"
   mkdir -p "$CONTROL"/{secrets,status,logs,bin,previews}
   chmod 755 "$CONTROL"; chmod 711 "$CONTROL/secrets"; chown 1000:1000 "$CONTROL/previews"
+  if [ -n "${AI_KEY:-}" ]; then   # Charlie's AI provider key: never in the settings or the logs
+    mkdir -p "$CONTROL/secrets/charlie"; chmod 700 "$CONTROL/secrets/charlie"
+    printf '%s' "$AI_KEY" >"$CONTROL/secrets/charlie/ai.key"; chmod 600 "$CONTROL/secrets/charlie/ai.key"
+    ok "$(t 'Clave del proveedor de IA guardada' "The AI provider's key saved")"
+    unset AI_KEY
+  fi
   (cd "$CODE" && bash scripts/gen-secrets.sh) | sed 's/^/  /'
   if [ -n "${SMTP_HOST:-}" ] && [ -n "${SMTP_PASSWORD:-}" ]; then
     printf '%s' "$SMTP_USER" >"$CONTROL/secrets/authelia/smtp.username"
@@ -398,14 +498,16 @@ start() {
   # Authelia won't start before its users file has someone in it.
   first_admin
   compose up -d --remove-orphans 2>&1 | grep -v '^ *Container .* \(Running\|Waiting\|Healthy\)$' | sed 's/^/  /' || true
-  local c; for c in berlina_app berlina_authelia berlina_caddy berlina_socket_proxy; do wait_healthy "$c" 120; ok "$c"; done
+  load_config_env
+  local c; for c in $BERLINA_CONTAINERS; do wait_healthy "$c" 300; ok "$c"; done
+  modules_after_start
 }
 
 check_dns() {
   [ $SKIP_DNS = 1 ] && return
   step "DNS"
   local h ips mine; mine=$(hostname -I 2>/dev/null)
-  for h in "$BERLINA_HOST" "$AUTH_HOST"; do
+  for h in "$BERLINA_HOST" "$AUTH_HOST" $(has_module kuma && echo "$KUMA_HOST") $(has_module charlie && echo "$CHARLIE_HOST"); do
     ips=$(getent ahostsv4 "$h" | awk '{print $1}' | sort -u | tr '\n' ' ')
     if [ -z "$ips" ]; then
       if [ "$EXPOSURE" = public ]; then die "$(t "$h no resuelve: crea el registro DNS (A) hacia la IP pública de este servidor" "$h doesn't resolve: create its DNS (A) record pointing at this server's public IP")"; fi
@@ -432,6 +534,8 @@ report() {
     echo "Berlina — $(date -u '+%Y-%m-%d %H:%M UTC') — $(sed -n 's/^BERLINA_VERSION=//p' "$RELEASE_ENV" 2>/dev/null)"
     echo
     echo "$(t 'Abre' 'Open'): $url"
+    [ -z "${KUMA_URL:-}" ] || echo "Uptime Kuma: $KUMA_URL"
+    [ -z "${CHARLIE_URL:-}" ] || echo "Charlie: $CHARLIE_URL"
     echo "$(t 'Usuario administrador' 'Admin user'): $(sed -n 's/^ADMIN_USER=//p' "$ETC/answers.env" 2>/dev/null)"
     echo
     t '1. Entra con tu usuario y contraseña.' '1. Sign in with your username and password.'; echo
@@ -464,6 +568,8 @@ save_answers() { # what the wizard asked, without passwords, so a re-run or a co
     echo "DRIVES=${DRIVES:-}"
     echo "BACKUP_REPO=${BACKUP_REPO:-}"; echo "BACKUP_DRIVES=${BACKUP_DRIVES:-}"
     echo "SMTP_HOST=${SMTP_HOST:-}"; echo "SMTP_PORT=${SMTP_PORT:-}"; echo "SMTP_FROM=${SMTP_FROM:-}"; echo "SMTP_USER=${SMTP_USER:-}"
+    echo "MODULES=${MODULES:-}"; echo "KUMA_HOST=${KUMA_HOST:-}"; echo "CHARLIE_HOST=${CHARLIE_HOST:-}"
+    echo "AI_PROVIDER=${AI_PROVIDER:-}"; echo "AI_MODEL=${AI_MODEL:-}"; echo "AI_URL=${AI_URL:-}"
   } >"$ETC/answers.env"
   chmod 600 "$ETC/answers.env"
 }
@@ -539,6 +645,126 @@ cmd_code() {
   printf '%s\n' "$msg" | grep -oE '\b[A-Z0-9]{8}\b' | tail -1 | sed "s/^/$(t 'Código' 'Code'): /"
 }
 
+# ---------------------------------------------------------------- berlina app list|add|remove
+
+set_answer() { # KEY VALUE in /etc/berlina/answers.env (what a re-run of the install reads)
+  local f="$ETC/answers.env"
+  touch "$f"; chmod 600 "$f"
+  grep -v "^$1=" "$f" >"$f.tmp" || true
+  printf '%s=%s\n' "$1" "$2" >>"$f.tmp"; mv "$f.tmp" "$f"
+}
+
+edit_settings() { # set|delete KEY [JSON]: one key of berlina.yaml, the rest (and its comments) kept
+  docker run --rm --user 0 --network none -v "$CODE:/work:ro" -v "$ETC:$ETC" --entrypoint node "$(app_image)" \
+    /work/scripts/settings-edit.mjs "$SETTINGS" "$@"
+}
+
+apply_settings() { # after a change to berlina.yaml: what `berlina install` does with existing settings
+  [ -f "$ETC/answers.env" ] && { ANSWERS="$ETC/answers.env"; load_answers; wizard >/dev/null; ANSWERS=""; }
+  check_dns
+  get_image
+  render
+  pull_others
+  secrets
+  start
+}
+
+cmd_app() {
+  need_root app
+  local action="${1:-list}"; shift || true
+  load_config_env
+  case "$action" in
+    list)
+      local m d
+      for d in "$CODE"/modules/*/; do
+        m=$(basename "$d")
+        if [[ " ${BERLINA_MODULES:-} " == *" $m "* ]]; then printf '  %s✓%s %-8s %s\n' "$G" "$N" "$m" "$(t 'instalada' 'installed')"
+        else printf '    %-8s %s\n' "$m" "$(t "sudo berlina app add $m" "sudo berlina app add $m")"; fi
+      done ;;
+    add) app_add "$@" ;;
+    remove) app_remove "$@" ;;
+    *) die "sudo berlina app list | add ID | remove ID [--purge]" ;;
+  esac
+}
+
+app_add() {
+  local id="${1:-}"; shift || true
+  [ -f "$CODE/modules/$id/module.mjs" ] || die "$(t 'Aplicaciones' 'Apps'): $(ls "$CODE/modules" | tr '\n' ' ')"
+  [ -f "$SETTINGS" ] || die "$(t 'Primero instala Berlina: sudo berlina install' 'Install Berlina first: sudo berlina install')"
+  local host="" key_file=""
+  AI_PROVIDER=""; AI_MODEL=""; AI_URL=""; AI_KEY=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --host) host=$2; shift 2 ;;
+      --ai-provider) AI_PROVIDER=$2; shift 2 ;;
+      --ai-model) AI_MODEL=$2; shift 2 ;;
+      --ai-url) AI_URL=$2; shift 2 ;;
+      --ai-key-file) key_file=$(readlink -f "$2"); shift 2 ;;
+      *) die "$(t 'Opción desconocida' 'Unknown option'): $1" ;;
+    esac
+  done
+  [ -z "$key_file" ] || AI_KEY=$(<"$key_file")
+  mkdir -p "$CONTROL/logs"
+  LOG="$CONTROL/logs/app-add-$id-$(date +%Y%m%d-%H%M%S).log"
+  exec > >(tee -a "$LOG") 2>&1
+  if [ -f "$ETC/answers.env" ]; then ANSWERS="$ETC/answers.env"; load_answers; ANSWERS=""; fi
+  DOMAIN=$(answer DOMAIN); [ -n "$DOMAIN" ] || DOMAIN=$(sed -n 's/^    - domain: //p' "$SETTINGS" | head -1)
+  if [ "$id" = charlie ] && [ -z "$AI_PROVIDER" ]; then
+    { [ -r "$TTY" ] && (: <"$TTY") 2>/dev/null; } || die "$(t 'Sin terminal: indica --ai-provider (y --ai-model, --ai-url, --ai-key-file)' 'No terminal: give --ai-provider (and --ai-model, --ai-url, --ai-key-file)')"
+    ask_ai
+  fi
+  MODULES=$id
+  case "$id" in kuma) KUMA_HOST=${host:-status.$DOMAIN} ;; charlie) CHARLIE_HOST=${host:-chat.$DOMAIN} ;; esac
+  check_modules
+  step "$(t "Añadiendo $id" "Adding $id")"
+  local json admin_email smtp
+  admin_email=$(answer ADMIN_EMAIL); smtp=$(grep -c '^mail:' "$SETTINGS" || true)
+  json=$(python3 -I -c 'import json,sys; a=sys.argv; d={"host":a[2]}
+if a[1]=="kuma" and a[3]=="1" and a[4]: d["alerts_to"]=[a[4]]
+if a[1]=="charlie":
+  ai={"provider":a[5]}
+  if a[6]: ai["models"]=[a[6]]
+  if a[7]: ai["url"]=a[7]
+  d["ai"]=ai
+print(json.dumps(d))' "$id" "$([ "$id" = kuma ] && echo "$KUMA_HOST" || echo "$CHARLIE_HOST")" "$smtp" "$admin_email" "${AI_PROVIDER:-}" "${AI_MODEL:-}" "${AI_URL:-}")
+  cp -p "$SETTINGS" "$SETTINGS.before-app-$id"
+  edit_settings set "modules.$id" "$json"
+  ok "$SETTINGS ($(t 'copia previa' 'previous copy'): $SETTINGS.before-app-$id)"
+  local list; list=$(answer MODULES); [[ ",$list," == *",$id,"* ]] || list="${list:+$list,}$id"
+  set_answer MODULES "$list"
+  case "$id" in kuma) set_answer KUMA_HOST "$KUMA_HOST" ;; charlie) set_answer CHARLIE_HOST "$CHARLIE_HOST"; set_answer AI_PROVIDER "$AI_PROVIDER"; set_answer AI_MODEL "${AI_MODEL:-}"; set_answer AI_URL "${AI_URL:-}" ;; esac
+  apply_settings
+  load_config_env
+  step "$(t 'Listo' 'Done')"
+  case "$id" in kuma) echo "  Uptime Kuma: $KUMA_URL" ;; charlie) echo "  Charlie: $CHARLIE_URL" ;; esac
+}
+
+app_remove() {
+  local id="${1:-}" purge=0; shift || true
+  [ "${1:-}" = --purge ] && purge=1
+  [[ " ${BERLINA_MODULES:-} " == *" $id "* ]] || die "$(t "$id no está instalada" "$id isn't installed")"
+  step "$(t "Quitando $id" "Removing $id")"
+  local vols="" entry
+  for entry in ${BERLINA_MODULE_VOLUMES:-}; do [ "${entry%%:*}" = "$id" ] && vols=${entry#*:}; done
+  cp -p "$SETTINGS" "$SETTINGS.before-remove-$id"
+  edit_settings delete "modules.$id"
+  if [ -f "$ETC/answers.env" ]; then
+    ANSWERS="$ETC/answers.env"; load_answers; ANSWERS=""
+    set_answer MODULES "$(answer MODULES | tr ',' '\n' | grep -vx "$id" | paste -sd, -)"
+  fi
+  render
+  compose up -d --remove-orphans 2>&1 | grep -v '^ *Container .* \(Running\|Waiting\|Healthy\)$' | sed 's/^/  /' || true
+  load_config_env
+  local c; for c in $BERLINA_CONTAINERS; do wait_healthy "$c" 300; done
+  ok "$(t "$id parada y quitada" "$id stopped and removed")"
+  if [ $purge = 1 ]; then
+    local v; for v in ${vols//,/ }; do docker volume rm "berlina_$v" >/dev/null 2>&1 && ok "$(t 'Borrado' 'Deleted') berlina_$v"; done
+    rm -rf "${CONTROL:?}/secrets/$id"; ok "$(t 'Secretos borrados' 'Secrets deleted')"
+  else
+    ok "$(t "Sus datos se quedan (volúmenes ${vols//,/, }); para volver: sudo berlina app add $id" "Its data stays (volumes ${vols//,/, }); to bring it back: sudo berlina app add $id")"
+  fi
+}
+
 # shellcheck source=../scripts/lib/lifecycle.sh
 . "$CODE/scripts/lib/lifecycle.sh"
 
@@ -554,5 +780,6 @@ case "${1:-}" in
   doctor) cmd_doctor ;;
   support-bundle) cmd_support_bundle ;;
   uninstall) shift; cmd_uninstall "$@" ;;
-  *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  app) shift; cmd_app "$@" ;;
+  *) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
