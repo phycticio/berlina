@@ -37,6 +37,13 @@ On Ubuntu 24.04, once releases are published: `curl -fsSL https://berlina.mody.c
 
 `sudo berlina backup` (also daily by a timer), `restore`, `restore-drive ID PATH`, `update` (with a copy first and a rollback), `doctor`, `support-bundle`, `uninstall [--purge]`, `status`. Keep `/var/lib/berlina/RECOVERY-KIT.txt` away from the server: it has the backups' password and the commands to rebuild Berlina on a new server. Details: PLAN-product.md → Phase 4 as built.
 
+## Apps: Uptime Kuma and Charlie (phase 5, 2026-12-08)
+
+Installs made with the installer can add apps that sign in through Berlina: in the wizard, with `MODULES=kuma,charlie` in the answers file, or later with `sudo berlina app add kuma|charlie` (`app list`, `app remove ID [--purge]`). Each one is a folder in `modules/` and a `modules.<id>` section in `berlina.yaml`; they need `proxy.type: caddy`.
+- **Uptime Kuma** (`status.<domain>`): admins with a second factor, through Berlina's login; Kuma's own login is off and only Caddy reaches it. Monitors for Berlina, each sign-in address and each app, a push monitor for the nightly backup, and email alerts when Berlina has mail.
+- **Charlie** (`chat.<domain>`, LibreChat 0.8.9 and MongoDB 8.0): "Sign in with Berlina" only (admins with a second factor, `family` and `charlie` with a password); the AI provider chosen in the wizard (Mistral, OpenAI, Anthropic, any OpenAI-compatible API, Ollama, or none), its key only in `<control_dir>/secrets/charlie/ai.key`; two starter assistants. Its database goes in backups as a dump.
+- Adding or removing an app restarts the sign-in service, which signs people out of the apps behind Berlina's login (not out of Berlina). Details: PLAN-product.md → Phase 5 as built.
+
 ## Running on Linux with Caddy (phase 2, 2026-12-08)
 
 `server.platform: linux` and `proxy.type: caddy` in `berlina.yaml` (see `berlina.example.yaml` and PLAN-product.md → Phase 2 as built). On the server, as root: `bash scripts/gen-secrets.sh`, `bash scripts/install-host-jobs.sh`, `bash scripts/drive-marker.sh`, `docker compose up -d app`, `bash scripts/create-admin.sh` (Authelia won't start before there is a user), then `docker compose up -d`. The one-script installer (phase 3) will do these steps.

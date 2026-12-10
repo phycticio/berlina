@@ -3,13 +3,16 @@
 //   compose.override.yaml               host folders, addresses and settings for the containers; Docker Compose
 //                                       merges it with compose.yaml
 //   authelia/generated/configuration.yml  Authelia's configuration: authelia/configuration.template.yml filled in
+//   caddy/generated/Caddyfile           with proxy.type caddy
+//   modules/<id>/generated/…            each module's own files (modules in berlina.yaml; modules/<id>/module.mjs)
 //   .config.env                         the same settings for the shell scripts (scripts/lib/config.sh reads it)
 // Run where the project is edited (it uses the app's own `yaml` package): node scripts/config.mjs [berlina.yaml].
 // scripts/deploy.sh runs it first. None of the outputs is in git; never edit them by hand.
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 // The yaml package: the app's own (where the project is edited), or the one in Berlina's image, where the
@@ -79,6 +82,15 @@ function origin(value, where, { http = false, path = false } = {}) {
 }
 const NAME = /^[a-z][a-z0-9-]{0,31}$/;
 const DOMAIN = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+function host(value, where) {
+  const h = typeof value === 'string' ? value.toLowerCase() : '';
+  if (!DOMAIN.test(h)) fail(`${where} must be a host name such as status.example.com`);
+  return h;
+}
+function email(value, where) {
+  if (typeof value !== 'string' || !/^[^\s@"'<>`$\\{},]+@[a-z0-9.-]+$/i.test(value)) fail(`${where} must be an email address`);
+  return value;
+}
 
 const server = object(cfg.server, 'server');
 // Only scripts/deploy.sh needs it (it copies the project from where it is edited); an install made on the server has none.
@@ -107,6 +119,9 @@ if (!Number.isSafeInteger(dockerGid) || dockerGid < 0) fail('server.docker_gid m
 const site = object(cfg.site, 'site');
 const siteUrl = origin(site.url, 'site.url');
 const timezone = site.timezone == null ? 'UTC' : str(site.timezone, 'site.timezone', 64);
+// The language of what Berlina writes for people outside its own pages (module names, starter assistants).
+const lang = site.language ?? 'en';
+if (!['es', 'en'].includes(lang)) fail('site.language must be es or en');
 if (!/^[A-Za-z0-9_+\-\/]+$/.test(timezone)) fail('site.timezone must be a name such as Europe/Madrid');
 const signIn = list(site.sign_in, 'site.sign_in').map((s, i) => {
   const where = `site.sign_in[${i}]`;
@@ -169,11 +184,32 @@ if (proxyType === 'caddy') {
   caddy = { tls, email, routes };
 }
 
-// ── groups: admins and family always exist; the others are named here
+// ── modules: apps Berlina installs and looks after (modules/<id>/module.mjs), each behind Caddy on its own host
+const MODULES_DIR = join(root, 'modules');
+const available = existsSync(MODULES_DIR) ? readdirSync(MODULES_DIR).filter((d) => existsSync(join(MODULES_DIR, d, 'module.mjs'))) : [];
+const moduleCtx = {
+  check: { fail, object, list, str, bool, origin, host, email },
+  signIn,
+  mail,
+  lang,
+};
+const modules = [];
+for (const [id, value] of Object.entries(cfg.modules == null ? {} : object(cfg.modules, 'modules'))) {
+  if (!available.includes(id)) fail(`modules.${id}: no such module (there are: ${available.join(', ') || 'none'})`);
+  if (proxyType !== 'caddy') fail(`modules.${id}: modules need proxy.type caddy (Caddy gives each one its address)`);
+  const mod = await import(pathToFileURL(join(MODULES_DIR, id, 'module.mjs')).href);
+  modules.push({ id, mod, settings: mod.configure(value, moduleCtx) });
+}
+{
+  const hosts = modules.map((m) => m.settings.host);
+  if (new Set(hosts).size !== hosts.length) fail('two modules use the same host');
+}
+
+// ── groups: admins and family always exist; the others are named here (and by modules)
 const groups = [...new Set(['admins', 'family', ...list(cfg.groups ?? [], 'groups').map((g, i) => {
   if (typeof g !== 'string' || !NAME.test(g)) fail(`groups[${i}] must be lowercase letters, digits and -`);
   return g;
-})])];
+}), ...modules.flatMap((m) => m.mod.meta.groups)])];
 function knownGroups(value, where) {
   return list(value, where).map((g, i) => {
     if (!groups.includes(g)) fail(`${where}[${i}]: "${g}" is not a group (add it to groups)`);
@@ -301,6 +337,35 @@ if (expected.some((n) => n.includes(','))) fail('a drive name under /Volumes con
 
 // ── compose.override.yaml
 const secrets = `${controlDir}/secrets`;
+
+// ── modules: each one's services, address, Authelia rules and clients, launcher entry and files
+const internalCa = caddy?.tls === 'internal' ? { path: '/run/secrets/caddy-root.crt', mount: `${secrets}/caddy/root.crt:/run/secrets/caddy-root.crt:ro` } : null;
+const renderCtx = { ...moduleCtx, siteUrl, issuer, secrets, timezone, internalCa, backup, yaml: (v) => YAML.stringify(v, { lineWidth: 0 }) };
+const rendered = modules.map((m) => ({ id: m.id, name: m.mod.meta.name, meta: m.mod.meta, ...m.mod.render(m.settings, renderCtx) }));
+const moduleFiles = {};
+// A label with the hash of the files a container reads: when they change, Compose recreates it (Authelia, Caddy
+// and the modules read their configuration only when they start).
+const configHash = (...texts) => ({ 'berlina.config-hash': createHash('sha256').update(texts.join('\0')).digest('hex').slice(0, 16) });
+for (const m of modules) {
+  const r = rendered.find((x) => x.id === m.id);
+  const files = { ...(r.files ?? {}), ...(m.mod.generate?.(m.settings, renderCtx, rendered) ?? {}) };
+  Object.assign(moduleFiles, files);
+  for (const svc of Object.values(r.services)) {
+    if (JSON.stringify(svc.volumes ?? []).includes('/generated/')) svc.labels = configHash(...Object.values(files));
+  }
+  if (r.launcher && !launcherIds.has(r.launcher.id)) launcher.push(r.launcher);
+  for (const [name, policy] of Object.entries(r.oidcPolicies ?? {})) {
+    if (name in oidcPolicies) fail(`sso.oidc_policies.${name}: module ${m.id} has a policy by that name`);
+    oidcPolicies[name] = policy;
+  }
+  for (const c of r.oidcClients ?? []) {
+    if (clientIds.has(c.client_id)) fail(`sso.oidc_clients: module ${m.id} has a client "${c.client_id}"`);
+    clientIds.add(c.client_id);
+    oidcClients.push(c);
+  }
+  accessRules.push(...(r.accessRules ?? []));
+  if (r.route) caddy.routes.push(r.route);
+}
 const appVolumes = [
   `${controlDir}/status:/host-status:ro`, // written by the host-status job
   `${secrets}/app/oidc-client-berlina.secret:/run/secrets/oidc-client-berlina.secret:ro`,
@@ -409,7 +474,7 @@ if (caddy) {
             '\t}',
           ]
         : []),
-      `\treverse_proxy ${r.to}`,
+      ...(r.stream ? [`\treverse_proxy ${r.to} {`, '\t\tflush_interval -1', '\t}'] : [`\treverse_proxy ${r.to}`]),
       '}',
       '',
     ]),
@@ -417,6 +482,7 @@ if (caddy) {
   caddyfile = lines.join('\n');
   caddyServices.caddy = {
     image: 'caddy:2.11.1-alpine',
+    labels: configHash(caddyfile),
     container_name: 'berlina_caddy',
     restart: 'unless-stopped',
     mem_limit: '256m',
@@ -429,7 +495,10 @@ if (caddy) {
     ],
     // Inside Berlina's network, its addresses lead straight to Caddy: the app reaches the sign-in service by its
     // public name without going out and back in (routers often can't), and with the right certificate.
-    networks: { default: { aliases: [siteHost, ...signInHosts] } },
+    // The same on each module's network: a module reaches Berlina, the sign-in service and the other modules.
+    networks: Object.fromEntries(
+      ['default', ...new Set(caddy.routes.map((r) => r.network).filter(Boolean))].map((n) => [n, { aliases: [siteHost, ...signInHosts, ...caddy.routes.map((r) => r.host)] }]),
+    ),
     cap_drop: ['ALL'],
     cap_add: ['NET_BIND_SERVICE'],
     security_opt: ['no-new-privileges:true'],
@@ -448,6 +517,7 @@ const override = {
       ],
     },
     ...caddyServices,
+    ...Object.assign({}, ...rendered.map((r) => r.services)),
     authelia: {
       environment: { TZ: timezone },
       volumes: [`${secrets}/authelia:/secrets:ro`],
@@ -455,7 +525,8 @@ const override = {
     'socket-proxy': { user: `65534:${dockerGid}` },
   },
   ...(proxyType === 'npm' ? { volumes: { npm_data: { external: true, name: npmVolume } } } : {}),
-  ...(caddy ? { volumes: { caddy_data: {}, caddy_config: {} } } : {}),
+  ...(caddy ? { volumes: { caddy_data: {}, caddy_config: {}, ...Object.assign({}, ...rendered.map((r) => r.volumes)) } } : {}),
+  ...(rendered.length ? { networks: Object.assign({}, ...rendered.map((r) => r.networks)) } : {}),
 };
 
 // ── authelia/generated/configuration.yml
@@ -522,6 +593,7 @@ let authelia = template.replace(/^( *)#=([A-Z_]+)[ \t]*$/gm, (_m, pad, name) => 
 for (const name of Object.keys(autheliaParts)) if (!seen.has(name)) fail(`authelia/configuration.template.yml: marker #=${name} is missing`);
 authelia = authelia.replace(/(['"]?)@@SECRET:([^@'"]+)@@\1/g, (_m, _q, file) => `{{ secret "${file}" | msquote }}`);
 if (authelia.includes('@@SECRET:')) fail('a secret reference was not rendered');
+override.services.authelia.labels = configHash(authelia);
 const autheliaHeader = '# Generated by scripts/config.mjs from authelia/configuration.template.yml and berlina.yaml. Don\'t edit:\n# change those and run it again.\n';
 
 // ── .config.env (single-quoted: the checks above keep quotes and $ out of every value)
@@ -543,6 +615,14 @@ const env = {
   BACKUP_TIME: backup?.time ?? '',
   BACKUP_KEEP: backup ? `${backup.daily} ${backup.weekly} ${backup.monthly}` : '',
   BACKUP_DRIVES: (backup?.drives ?? []).map((id) => `${id}=${drives.find((d) => d.id === id).path}`).join(':'),
+  BERLINA_MAIL_SECRET: mail?.secret ?? '',
+  // Containers the installer waits for and doctor checks; modules, their hosts and Docker volumes.
+  BERLINA_CONTAINERS: ['berlina_app', 'berlina_authelia', ...(caddy ? ['berlina_caddy'] : []), 'berlina_socket_proxy', ...rendered.flatMap((r) => r.meta.containers)].join(' '),
+  BERLINA_MODULES: rendered.map((r) => r.id).join(' '),
+  BERLINA_MODULE_HOSTS: rendered.map((r) => r.route?.host).filter(Boolean).join(' '),
+  BERLINA_MODULE_VOLUMES: rendered.map((r) => `${r.id}:${Object.keys(r.volumes ?? {}).join(',')}`).join(' '),
+  BERLINA_BACKUP_VOLUMES: rendered.flatMap((r) => r.backupVolumes ?? []).join(' '),
+  ...Object.assign({}, ...rendered.map((r) => r.env ?? {})),
   ...Object.fromEntries(APP_KEYS.map((k) => [`APP_${k.toUpperCase()}`, apps[k] ?? ''])),
 };
 
@@ -559,5 +639,9 @@ write('authelia/generated/configuration.yml', autheliaHeader + authelia);
 if (caddyfile) {
   mkdirSync(join(root, 'caddy', 'generated'), { recursive: true });
   write('caddy/generated/Caddyfile', caddyfile);
+}
+for (const [name, content] of Object.entries(moduleFiles)) {
+  mkdirSync(dirname(join(root, name)), { recursive: true });
+  write(name, content);
 }
 write('.config.env', `# ${header}\n${Object.entries(env).map(([k, v]) => `${k}='${v}'`).join('\n')}\n`);

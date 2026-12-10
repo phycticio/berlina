@@ -15,6 +15,7 @@ server:
 site:
   url: https://berlina.example.com
   timezone: Europe/Madrid
+  language: es                            # es or en: what Berlina writes for people outside its pages (default en)
   # Sign-in pages (Authelia). Apps behind Berlina's login must be on one of these domains: its cookie only works
   # inside one domain. The first entry is also the OIDC issuer that apps with "Sign in with Berlina" use.
   sign_in:
@@ -112,6 +113,20 @@ sso:
 #   time: "03:30"
 #   keep: { daily: 7, weekly: 4, monthly: 12 }
 #   drives: [media]                   # these drives' files too, each in its own snapshot
+
+# Apps Berlina installs and looks after (optional; needs proxy.type caddy). sudo berlina app add/remove edits this.
+# modules:
+#   kuma:                               # Uptime Kuma: checks every service, alerts by email, behind Berlina's login
+#     host: status.example.com
+#     alerts_to: [it@example.com]       # needs mail
+#   charlie:                            # Charlie (LibreChat): AI assistant, "Sign in with Berlina" only
+#     host: chat.example.com
+#     language: es                      # the starter assistants' names and instructions (default: site.language)
+#     ai:
+#       provider: mistral               # openai, anthropic, mistral, openai-compatible, ollama or none
+#       models: [mistral-medium-latest]
+#       # url: https://…/v1             # openai-compatible and ollama only
+#     # the provider's key: <control_dir>/secrets/charlie/ai.key (never here)
 
 # Music app passwords (optional): lets people make a password for Subsonic apps, through Navidrome's API.
 # music:

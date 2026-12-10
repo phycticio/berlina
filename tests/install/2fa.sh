@@ -2,10 +2,12 @@
 # After `berlina install` with tls internal and the test names (example.test), as root: first factor, the
 # verification code from `berlina code`, TOTP registration, second factor, then Berlina's OIDC sign-in as an
 # admin. Fails (exit 1) unless every step works. Used by .github/workflows/install-test.yml.
-#   sudo bash tests/install/2fa.sh ADMIN_USER ADMIN_PASSWORD_FILE
+#   sudo [JAR=FILE] bash tests/install/2fa.sh ADMIN_USER ADMIN_PASSWORD_FILE
 set -u
 USER_NAME=$1 PW_FILE=$2
-CA=/var/lib/berlina/secrets/caddy/root.crt; J=$(mktemp); trap 'rm -f $J' EXIT
+CA=/var/lib/berlina/secrets/caddy/root.crt
+# JAR=FILE keeps the signed-in session's cookies there (tests/install/modules.sh signs in to the apps with them).
+if [ -n "${JAR:-}" ]; then J=$JAR; else J=$(mktemp); trap 'rm -f $J' EXIT; fi
 C() { curl -sS --cacert $CA -c $J -b $J "$@"; }
 AUTH=https://auth.example.test
 totp() { python3 -I -c '
@@ -23,6 +25,7 @@ jq -n --arg c "$CODE" '{otc:$c}' | C -X PUT -H 'Content-Type: application/json' 
 echo "-- TOTP registration"
 SECRET=$(C -X PUT -H 'Content-Type: application/json' --data '{"algorithm":"SHA1","length":6,"period":30}' $AUTH/api/secondfactor/totp/register | jq -r .data.base32_secret)
 echo "secret received: ${#SECRET} characters"
+[ -z "${JAR:-}" ] || { printf '%s' "$SECRET" >"$JAR.totp"; chmod 600 "$JAR.totp"; }   # signs in again later (modules.sh)
 jq -n --arg t "$(totp "$SECRET")" '{token:$t}' | C -H 'Content-Type: application/json' --data-binary @- $AUTH/api/secondfactor/totp/register | jq -c .
 echo "-- second factor (next 30 s window: a code is never accepted twice)"
 sleep $((31 - $(date +%s) % 30))

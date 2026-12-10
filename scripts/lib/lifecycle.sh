@@ -4,7 +4,8 @@
 #
 # What a Berlina snapshot holds (snapshot_to): its Docker volumes (app data, Authelia's data and users file,
 # Caddy's certificates), copied consistently while running (scripts/snapshot.mjs); /etc/berlina (settings,
-# answers); the secrets; release.env. Not the drives: their files go in snapshots of their own (backup.drives).
+# answers); the secrets; release.env; each module's volumes (BERLINA_BACKUP_VOLUMES) and dumps (its hooks/backup.sh,
+# e.g. Charlie's database). Not the drives: their files go in snapshots of their own (backup.drives).
 
 VOLUMES=(app_data authelia_data authelia_users caddy_data)
 RESTIC_IMAGE=restic/restic:0.18.1
@@ -20,14 +21,21 @@ version() { sed -n 's/^BERLINA_VERSION=//p' "$RELEASE_ENV" 2>/dev/null; }
 # ---------------------------------------------------------------- snapshots
 
 snapshot_to() { # DIR: the volumes, settings, secrets and version, while Berlina keeps running
-  local dir="$1" v mounts=()
+  local dir="$1" v m mounts=()
+  load_config_env
   rm -rf "$dir"; mkdir -p "$dir/volumes" "$dir/etc" "$dir/secrets"; chmod 700 "$dir"
-  for v in "${VOLUMES[@]}"; do docker volume inspect "berlina_$v" >/dev/null 2>&1 && mounts+=(-v "berlina_$v:/src/$v"); done
+  # shellcheck disable=SC2206
+  for v in "${VOLUMES[@]}" ${BERLINA_BACKUP_VOLUMES:-}; do docker volume inspect "berlina_$v" >/dev/null 2>&1 && mounts+=(-v "berlina_$v:/src/$v"); done
   docker run --rm --user 0 --network none "${mounts[@]}" -v "$dir/volumes:/out" -v "$CODE/scripts:/work/scripts:ro" \
     --entrypoint node "$(app_image)" --disable-warning=ExperimentalWarning /work/scripts/snapshot.mjs | sed 's/^/  /'
   cp -a "$ETC/." "$dir/etc/"
   cp -a "$CONTROL/secrets/." "$dir/secrets/"
   cp -p "$RELEASE_ENV" "$dir/release.env" 2>/dev/null || true
+  for m in ${BERLINA_MODULES:-}; do
+    [ -f "$CODE/modules/$m/hooks/backup.sh" ] || continue
+    mkdir -p "$dir/modules/$m"
+    module_hook "$m" backup "$dir/modules/$m" | sed 's/^/  /'
+  done
 }
 
 restore_volumes_from() { # DIR: puts a snapshot's volumes back (Berlina stops for it; the caller starts it again)
@@ -41,6 +49,9 @@ restore_volumes_from() { # DIR: puts a snapshot's volumes back (Berlina stops fo
       -c 'find /dst -mindepth 1 -delete && cp -a /src/. /dst/'
     ok "$(t 'Volumen' 'Volume') $v"
   done
+  # Modules' dumps (Charlie's database) go back once their services run again: bin/berlina's modules_after_start.
+  rm -rf "$CONTROL/module-restore"
+  if [ -d "$dir/modules" ]; then cp -a "$dir/modules" "$CONTROL/module-restore"; fi
 }
 
 # ---------------------------------------------------------------- restic
@@ -96,7 +107,19 @@ cmd_backup() {
   rm -rf "$staging"
   printf '{"last_ok":"%s","repository":"%s","seconds":%d}\n' "$(date -u +%FT%TZ)" "$BACKUP_REPO" $((SECONDS - started)) >"$CONTROL/status/backup.json"
   recovery_kit
+  kuma_push
   ok "$(t 'Hecho en' 'Done in') $((SECONDS - started)) s"
+}
+
+kuma_push() { # tells Uptime Kuma's "backups" monitor that tonight's backup worked (it alerts when one is missing)
+  local token="$CONTROL/secrets/kuma/backup-push.token" host opts=()
+  [ -n "${KUMA_URL:-}" ] && [ -s "$token" ] || return 0
+  host=${KUMA_URL#https://}
+  [ "${BERLINA_PROXY_TLS:-}" = internal ] && opts+=(--cacert "$CONTROL/secrets/caddy/root.crt")
+  # Through Caddy on this machine: the push address needs no login, and DNS may not know the name here.
+  if curl -fsS -m 20 "${opts[@]}" --resolve "$host:443:127.0.0.1" -o /dev/null "$KUMA_URL/api/push/$(cat "$token")?status=up&msg=OK"; then
+    ok "$(t 'Avisado a Uptime Kuma' 'Uptime Kuma told')"
+  else warn "$(t 'No pude avisar a Uptime Kuma de la copia' "Couldn't tell Uptime Kuma about the backup")"; fi
 }
 
 cmd_restore() { # on this server: puts Berlina's data back from a backup (settings too with --with-settings)
@@ -235,7 +258,7 @@ cmd_doctor() {
   load_config_env
   step "$(t 'Servicios' 'Services')"
   local c s
-  for c in berlina_app berlina_authelia berlina_caddy berlina_socket_proxy; do
+  for c in ${BERLINA_CONTAINERS:-berlina_app berlina_authelia berlina_caddy berlina_socket_proxy}; do
     s=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$c" 2>/dev/null || echo missing)
     case "$s" in healthy | running) ok "$c ($s)" ;; *) echo "  ✗ $c ($s)"; bad=$((bad + 1)) ;; esac
   done
@@ -243,7 +266,7 @@ cmd_doctor() {
   else echo "  ✗ $(t 'La configuración de Authelia no valida' "Authelia's configuration doesn't validate")"; bad=$((bad + 1)); fi
   step "$(t 'Certificados' 'Certificates')"
   local h end days
-  for h in ${BERLINA_URL#https://} ${BERLINA_SIGN_IN_URLS//https:\/\//}; do
+  for h in ${BERLINA_URL#https://} ${BERLINA_SIGN_IN_URLS//https:\/\//} ${BERLINA_MODULE_HOSTS:-}; do
     end=$(echo | timeout 10 openssl s_client -connect 127.0.0.1:443 -servername "$h" 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2)
     if [ -z "$end" ]; then echo "  ✗ $h: $(t 'sin certificado' 'no certificate')"; bad=$((bad + 1)); continue; fi
     local secs=$(( $(date -d "$end" +%s) - $(date +%s) ))
@@ -290,7 +313,8 @@ cmd_support_bundle() {
   redact() { sed -E 's/((password|passwd|secret|token|apikey|api_key|key)["'"'"']?[=:] *["'"'"']?)[^"'"'"' ,;&]+/\1<hidden>/Ig'; }
   { echo "version: $(version)"; uname -a; . /etc/os-release; echo "$PRETTY_NAME"; docker version --format 'docker {{.Server.Version}} api {{.Server.APIVersion}}'; } >"$dir/versions.txt" 2>&1
   compose ps -a >"$dir/compose-ps.txt" 2>&1
-  for c in berlina_app berlina_authelia berlina_caddy berlina_socket_proxy; do docker logs --tail 300 "$c" 2>&1 | redact >"$dir/log-$c.txt"; done
+  load_config_env
+  for c in ${BERLINA_CONTAINERS:-}; do docker logs --tail 300 "$c" 2>&1 | redact >"$dir/log-$c.txt"; done
   redact <"$SETTINGS" >"$dir/berlina.yaml"
   cp "$CONTROL/status/host.json" "$dir/" 2>/dev/null || true
   ls -t "$CONTROL"/logs/install-*.log 2>/dev/null | head -3 | while read -r f; do redact <"$f" >"$dir/$(basename "$f")"; done

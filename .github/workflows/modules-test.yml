@@ -1,0 +1,46 @@
+# Berlina's modules on clean Ubuntu 24.04 runners (amd64 and arm64): install with Uptime Kuma, Kuma behind Berlina's
+# login with no second login, a backup reporting to Kuma, `berlina app add charlie` with "Sign in with Berlina",
+# an unchanged rerun, backup and restore of Charlie's database, app remove/add (tests/install/modules.sh).
+name: modules-test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  modules:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the app image (type checks and tests run inside); a signed release with a throwaway key
+        run: |
+          docker build -t berlina-app:ci app
+          openssl genpkey -algorithm ed25519 -out /tmp/ci-release.pem
+          bash scripts/release.sh 0.0.0-ci berlina-app:ci /tmp/ci-release.pem /tmp/rel
+          docker save berlina-app:ci -o /tmp/rel/app.tar
+          docker image rm berlina-app:ci
+
+      - name: Names and a backup folder
+        run: |
+          echo '127.0.0.1 berlina.example.test auth.example.test status.example.test chat.example.test' | sudo tee -a /etc/hosts
+          sudo mkdir -p /mnt/backup
+
+      - name: Modules
+        run: sudo REL=/tmp/rel IMAGE_TAR=/tmp/rel/app.tar bash tests/install/modules.sh
+
+      - name: Logs on failure
+        if: failure()
+        run: |
+          for f in /tmp/m*.log; do echo "=== $f"; sudo tail -60 "$f"; done
+          cd /opt/berlina 2>/dev/null && sudo docker compose logs --tail 60 || true
