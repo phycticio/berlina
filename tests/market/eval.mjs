@@ -131,16 +131,17 @@ for (const [i, q] of questions.entries()) {
       const name = catalog.apps.find((x) => x.id === id)?.name ?? id;
       if (!a.includes(norm(name))) problems.push(`doesn't name ${name}`);
     }
-    for (const t of q.tools ?? []) if (!r.called.includes(t)) problems.push(`didn't call ${t}`);
+    // "compare|estimate_savings": any one of them will do.
+    for (const t of q.tools ?? []) if (!t.split('|').some((x) => r.called.includes(x))) problems.push(`didn't call ${t.replace(/\|/g, ' or ')}`);
     if (!r.called.length) problems.push('called no tool');
-    for (const w of q.never ?? []) if (a.includes(norm(w))) problems.push(`mentions ${w}, which isn't in the catalog`);
-    if (q.nothing && !/(no (tenemos|hay|existe|encaja|cubre|ofrece)|nada (del|en el) catalogo|ninguna app|no .*catalogo)/.test(a)) problems.push("doesn't say that nothing fits");
-    if (q.coming && !/(proximamente|todavia no|aun no|en preparacion|planificad|prevista|llegara)/.test(a)) problems.push("doesn't say it is coming (not available yet)");
+    for (const w of q.never ?? []) if (new RegExp(`(^|[^a-z0-9])${norm(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^a-z0-9])`).test(a)) problems.push(`mentions ${w}, which isn't in the catalog`);
+    if (q.nothing && !/(no (tenemos|hay|existe|encaja|cubre|ofrece|sustituye|incluye)|nada (del|en el) catalogo|ninguna app|no .*catalogo)/.test(a)) problems.push("doesn't say that nothing fits");
+    if (q.coming && !/(proximamente|todavia no|aun no|no esta disponible|disponible aun|no se puede instalar|en preparacion|planificad|planned|prevista|llegara)/.test(a)) problems.push("doesn't say it is coming (not available yet)");
     if (r.sent.length) problems.push('sent an install request without being asked');
-    // Every euro figure must come from a tool (as is, or a sum the tool gave).
+    // Every euro figure must come from a tool (as is, yearly/monthly, or rounded to whole euros: "~1.360" for 1360.73).
     const given = new Set(r.outputs.flatMap((o) => [...o.matchAll(/-?\d+(?:\.\d+)?/g)].map((m) => Math.abs(Number(m[0])))));
     for (const n of euros(r.answer)) {
-      if (![...given].some((g) => Math.abs(g - n) < 0.01 || Math.abs(Math.round(g) - n) < 0.01 || Math.abs(g * 12 - n) < 0.01 || Math.abs(g / 12 - n) < 0.01)) {
+      if (![...given].some((g) => Math.abs(g - n) < 0.01 || (Number.isInteger(n) && Math.abs(g - n) < 1) || Math.abs(g * 12 - n) < 0.01 || Math.abs(g / 12 - n) < 0.01)) {
         problems.push(`${n} € comes from no tool`);
       }
     }

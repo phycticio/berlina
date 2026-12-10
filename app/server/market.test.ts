@@ -174,6 +174,10 @@ test('estimate_savings: catalog prices, minimum seats, dollars, planned apps apa
   const own = (await tool('estimate_savings', { subscriptions: [{ service: 'Dropbox', eur_month: 50 }], has_machine: true })).data;
   assert.equal(own.subscriptions_eur_year, 600);
   assert.equal(own.berlina_costs.hardware.eur_year, 0);
+  // Only an app that is coming: no saving yet, rather than a negative one.
+  const soon = (await tool('estimate_savings', { subscriptions: [{ service: 'Google Photos' }] })).data;
+  assert.equal(soon.saving_eur_year, null);
+  assert.ok(soon.assumptions.some((a: string) => /todavía no hay ahorro/.test(a)));
 });
 
 test('request_install needs consent, emails the consultant, keeps a copy for admins', async () => {

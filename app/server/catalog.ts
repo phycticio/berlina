@@ -302,6 +302,13 @@ export function estimateSavings(c: Catalog, subs: Subscription[], opts: { hardwa
   if (counted.some((l) => (l as { vat: string }).vat !== o.hardware.vat)) {
     assumptions.push(es ? 'los precios van como los publica cada proveedor: unos con IVA y otros sin él (ver cada línea)' : 'prices are as each vendor publishes them: some with VAT, some without (see each line)');
   }
+  if (!counted.length) {
+    assumptions.push(
+      coming.length
+        ? es ? 'lo que pagáis lo sustituirán apps que aún no están disponibles (replaced_by_planned_apps): todavía no hay ahorro' : "what you pay for would be replaced by apps that aren't available yet (replaced_by_planned_apps): no saving yet"
+        : es ? 'ninguna app disponible sustituye lo que pagáis: no hay ahorro que calcular' : 'no available app replaces what you pay for: there is no saving to work out',
+    );
+  }
   return {
     currency: 'EUR',
     subscriptions: counted,
@@ -310,7 +317,8 @@ export function estimateSavings(c: Catalog, subs: Subscription[], opts: { hardwa
     subscriptions_eur_year: round(yearly),
     berlina_costs: costs,
     berlina_eur_year: round(costYear),
-    saving_eur_year: round(yearly - costYear),
+    // Nothing an available app replaces: no saving to speak of (a negative one would only be Berlina's running costs).
+    saving_eur_year: counted.length ? round(yearly - costYear) : null,
     assumptions: [...new Set(assumptions)],
   };
 }
