@@ -21,13 +21,13 @@ It runs on a machine of yours — a mini PC with Ubuntu 24.04, or a Mac — and 
 On **Ubuntu 24.04** (amd64 or arm64), as root:
 
 ```sh
-curl -fsSL https://github.com/phycticio/berlina/releases/latest/download/install.sh | sudo sh
+curl -fsSL https://berlina.mody.cloud/install.sh | sudo sh
 ```
 
 On a **Mac** with macOS 14 or newer and [Homebrew](https://brew.sh), as your own user (no sudo):
 
 ```sh
-curl -fsSL https://github.com/phycticio/berlina/releases/latest/download/install.sh | sh
+curl -fsSL https://berlina.mody.cloud/install.sh | sh
 ```
 
 The installer checks the release's signature before it installs anything, asks a few questions (your domain, the first

@@ -185,7 +185,8 @@ recovery_kit() {
     local pwf=/root/restic.password s3f=/root/s3.env as="sudo "
     is_mac && { pwf='~/restic.password'; s3f='~/s3.env'; as=""; }
     echo "  1. printf '%s' '<$(t 'contraseña' 'password')>' > $pwf && chmod 600 $pwf"
-    echo "  2. curl -fsSL https://github.com/phycticio/berlina/releases/latest/download/install.sh | ${as}sh -s -- --restore $BACKUP_REPO --restore-password-file $pwf"
+    echo "  2. curl -fsSL https://berlina.mody.cloud/install.sh | ${as}sh -s -- --restore $BACKUP_REPO --restore-password-file $pwf"
+    echo "     ($(t 'si esa dirección no responde, la misma orden con' 'if that address does not answer, the same command with') https://github.com/phycticio/berlina/releases/latest/download/install.sh)"
     [[ $BACKUP_REPO == s3:* ]] && echo "     $(t 'y además' 'plus') --restore-env-file $s3f"
     t '  Los discos (backup.drives) se recuperan aparte: sudo berlina restore-drive ID RUTA' '  Drives (backup.drives) are restored separately: sudo berlina restore-drive ID PATH'; echo
   } >"$f"

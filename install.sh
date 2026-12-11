@@ -2,15 +2,15 @@
 # Berlina's installer: downloads a release, checks its signature, puts it in /opt/berlina (Linux) or ~/berlina
 # (Mac) and runs `berlina install`. Run it again to repair; it never deletes your settings or data.
 #
-#   curl -fsSL https://github.com/phycticio/berlina/releases/latest/download/install.sh | sudo sh   (Ubuntu 24.04)
-#   curl -fsSL https://github.com/phycticio/berlina/releases/latest/download/install.sh | sh        (a Mac: no sudo)
-#   curl -fsSL https://github.com/phycticio/berlina/releases/latest/download/install.sh | sudo sh -s -- --answers answers.env
+#   curl -fsSL https://berlina.mody.cloud/install.sh | sudo sh   (Ubuntu 24.04)
+#   curl -fsSL https://berlina.mody.cloud/install.sh | sh        (a Mac: no sudo)
+#   curl -fsSL https://berlina.mody.cloud/install.sh | sudo sh -s -- --answers answers.env
 #
 # On a Mac it needs Homebrew (https://brew.sh; offered when missing) and adds Homebrew's bash and OpenSSL 3:
 # macOS's own OpenSSL can't check the release signature.
 #
 # Read it first if you like:
-#   curl -fsSLO https://github.com/phycticio/berlina/releases/latest/download/install.sh && less install.sh && sudo sh install.sh
+#   curl -fsSLO https://berlina.mody.cloud/install.sh && less install.sh && sudo sh install.sh
 #
 # What it checks: SHA256SUMS is signed with Berlina's release key (the public key is below, so a changed
 # download fails), and the release tarball matches SHA256SUMS. Only then is anything installed.
@@ -33,7 +33,7 @@ case "$PUBKEY" in *BEGIN*) ;; *) die "this install.sh has no release key (it was
 case "$VERSION" in __*) die "this install.sh has no version (it was not made by scripts/release.sh)" ;; esac
 case "$(uname -s)" in
   Linux)
-    [ "$(id -u)" = 0 ] || die "run it as root: curl -fsSL https://github.com/phycticio/berlina/releases/latest/download/install.sh | sudo sh"
+    [ "$(id -u)" = 0 ] || die "run it as root: curl -fsSL https://berlina.mody.cloud/install.sh | sudo sh"
     case "$(uname -m)" in x86_64 | aarch64) ;; *) die "unsupported architecture: $(uname -m)" ;; esac
     for tool in curl tar openssl sha256sum; do
       command -v "$tool" >/dev/null 2>&1 || die "$tool is missing (apt-get install $tool)"
@@ -42,7 +42,7 @@ case "$(uname -s)" in
     sums_ok() { sha256sum -c --status; }
     ;;
   Darwin)
-    [ "$(id -u)" != 0 ] || die "on a Mac, run it without sudo: curl -fsSL https://github.com/phycticio/berlina/releases/latest/download/install.sh | sh"
+    [ "$(id -u)" != 0 ] || die "on a Mac, run it without sudo: curl -fsSL https://berlina.mody.cloud/install.sh | sh"
     [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ] || die "Berlina needs macOS 14 or newer (this is $(sw_vers -productVersion))"
     case "$(uname -m)" in x86_64 | arm64) ;; *) die "unsupported architecture: $(uname -m)" ;; esac
     brew_path() { for p in /opt/homebrew/bin /usr/local/bin; do [ -x "$p/brew" ] && PATH="$p:$PATH"; done; export PATH; }
