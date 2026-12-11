@@ -1,0 +1,58 @@
+# The consultancy's prices: installing Berlina and looking after it. The website shows them (/precios/, /en/pricing/)
+# and its savings calculator counts the upkeep plan someone picks. Only shown when the site has the seller's legal
+# details (site/build.mjs). Prices set by the owner on 2026-12-11.
+#
+# vat: included (households: the final price, as the law asks for consumers) or excluded (businesses: + IVA, 21 %).
+updated: 2026-12-11
+vat_rate: 0.21
+plans:
+  - id: home
+    name: { es: Hogar, en: Home }
+    for: { es: Familias y casas, en: Families and homes }
+    install_eur: 290
+    month_eur: 19
+    year_eur: 190            # two months free
+    vat: included
+    includes:
+      es:
+        - Instalación en vuestro equipo y vuestro dominio, y la primera copia
+        - Actualizaciones, probadas antes
+        - Vigilancia y avisos si algo deja de responder
+        - Revisión de las copias y una prueba de restauración al año
+        - Ayuda por email, respuesta en 48 h
+        - Hasta 30 minutos al mes de cambios (personas, carpetas, apps)
+      en:
+        - Installed on your machine and your domain, with the first backup
+        - Updates, tested first
+        - Monitoring, with alerts when something stops answering
+        - Backups checked, and a restore test once a year
+        - Help by email, answered within 48 hours
+        - Up to 30 minutes a month of changes (people, folders, apps)
+  - id: office
+    name: { es: Oficina, en: Office }
+    for: { es: 'Autónomos y oficinas, hasta 5 personas', en: 'Self-employed and small offices, up to 5 people' }
+    install_eur: 590
+    install_from: true       # 590 € is the starting price: more people or data, more work
+    month_eur: 49
+    people_included: 5
+    extra_person_month_eur: 6
+    vat: excluded
+    includes:
+      es:
+        - Instalación y un día de migración desde los servicios que usáis hoy
+        - Todo lo del plan Hogar
+        - Respuesta en un día laborable
+        - Un informe al mes (copias, espacio, actualizaciones, avisos)
+        - Una prueba de restauración cada trimestre
+        - Hasta 1 hora al mes de cambios
+      en:
+        - Installation and a day of moving over from the services you use today
+        - Everything in the Home plan
+        - Answers within one working day
+        - A report every month (backups, space, updates, alerts)
+        - A restore test every quarter
+        - Up to 1 hour a month of changes
+extras:
+  hour_eur: 45               # + VAT
+  urgent_visit_hour_eur: 60  # + VAT and travel
+  hardware: { es: 'El equipo y los discos, a precio de coste', en: 'The machine and the disks, at cost' }

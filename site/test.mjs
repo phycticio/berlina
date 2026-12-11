@@ -23,16 +23,18 @@ for (const lang of ['es', 'en']) {
   cases.push([{ service: 'Dropbox', plan: 'Standard', seats: 8 }, { service: 'ChatGPT Plus' }, { service: 'Slack' }]);
   cases.push([{ service: 'Something nobody sells' }]);
   cases.push([]);
+  const plans = [null, { name: 'Hogar', eur_month: 19 }, { name: 'Oficina', eur_month: 61 }]; // as the site offers them
   for (const subs of cases) {
-    for (const hardware of [true, false]) {
-      const a = app(catalog, subs, { hardware });
-      const b = site(base, subs, { hardware, lang });
-      const what = `${lang} ${JSON.stringify(subs)} hardware=${hardware}`;
+    for (const [hardware, support] of [[true, null], [false, null], [true, plans[1]], [true, plans[2]], [false, plans[2]]]) {
+      const a = app({ ...catalog, market: { ...catalog.market, support } }, subs, { hardware });
+      const b = site(base, subs, { hardware, lang, ...(support ? { support } : {}) });
+      const what = `${lang} ${JSON.stringify(subs)} hardware=${hardware} support=${support?.eur_month ?? 'none'}`;
       for (const k of ['subscriptions', 'replaced_by_planned_apps', 'not_estimated', 'subscriptions_eur_year', 'berlina_eur_year', 'saving_eur_year']) {
         assert.deepEqual(b[k], a[k], `${k}: ${what}`);
       }
       assert.deepEqual(b.berlina_costs.hardware, a.berlina_costs.hardware, `hardware: ${what}`);
       assert.deepEqual(b.berlina_costs.power, a.berlina_costs.power, `power: ${what}`);
+      assert.deepEqual(b.berlina_costs.support, a.berlina_costs.support, `support: ${what}`);
       n++;
     }
   }

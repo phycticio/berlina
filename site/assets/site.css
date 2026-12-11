@@ -62,6 +62,8 @@ section { padding: 40px 0; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
 .band .card { background: var(--bg); }
 .card h3 { margin-top: 0; }
+.card.plan h2 { margin-top: 0; }
+.card.plan .big { margin-top: 12px; }
 .card h3 a { text-decoration: none; }
 .badge { display: inline-block; font: 600 .75rem var(--font-text); padding: 2px 8px; border-radius: 99px; vertical-align: middle; margin-left: 6px; }
 .badge.available { background: #e3f3e8; color: #1d6b3f; }
