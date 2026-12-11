@@ -19,7 +19,7 @@ Thanks for helping. Issues and pull requests are welcome, in English or Spanish.
 | `modules/<id>/` | the optional apps (Uptime Kuma, Charlie); each a `module.mjs` and its Compose file |
 | `catalog/` | what each app does and which paid services it replaces, with checked prices |
 | `tests/install/` | whole installs on a clean machine |
-| `site/` | the website, generated from `catalog/` and `docs/` (`cd site && npm ci && node build.mjs`; `node test.mjs` checks its calculator against the Market's) |
+| `site/`, `wrangler.jsonc` | the website (served by Cloudflare Workers), generated from `catalog/` and `docs/` (`cd site && npm ci && node build.mjs`; `node test.mjs` checks its calculator against the Market's) |
 
 ## Checks
 

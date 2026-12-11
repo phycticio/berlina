@@ -1,0 +1,12 @@
+// Berlina's website on Cloudflare Workers (static assets only, no Worker code). Cloudflare's build runs
+// `cd site && npm ci && node build.mjs` and then `npx wrangler deploy`, which reads this file.
+// site/dist/_redirects sends /install.sh to the latest release's signed install.sh. See site/README.md.
+{
+  "name": "berlina",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./site/dist",
+    // A missing page gets site/dist/404.html with a 404 status.
+    "not_found_handling": "404-page"
+  }
+}
