@@ -2,7 +2,7 @@
 
 **Status:** to do. Written 2026-12-01.
 **Asked for by the owner (2026-11-30):** "each app has its own permissions, all of them should have read and write permissions, and they can be added per user."
-**First app done:** Converter (converter.mody.es), on 2026-11-30. It is the pattern to copy (see "Converter" in README.md).
+**First app done:** Converter (converter.mody.es), on 2026-11-30. It is the pattern to copy (see "Converter" in HOME-LOCAL.md).
 
 ## Today
 
@@ -84,9 +84,9 @@ Only apps we write ourselves can enforce exactly what we want. Third-party apps 
 1. Agree on the table above, app by app.
 2. Change `apps.ts` and `users.ts`: generate groups from `APPS`, and migrate the stored `groups_json`. Add the Authelia rule coverage test.
 3. People page: None / Read / Write per app. Add `cli.ts grant`.
-4. Authelia: rules and policies per app. Then `validate-config` and recreate (see the deploy notes in README.md).
+4. Authelia: rules and policies per app. Then `validate-config` and recreate (see the deploy notes in HOME-LOCAL.md).
 5. Make each app enforce it (Charlie code, Jellyfin plugin roles, Immich role claim, Kuma path rule).
-6. Update the README groups table.
+6. Update the HOME-LOCAL.md groups table.
 
 ## Before deploying
 

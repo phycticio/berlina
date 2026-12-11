@@ -1,0 +1,29 @@
+# Changelog
+
+Versions follow [semantic versioning](https://semver.org). Before 1.0, a minor version (0.x) may change settings; the
+release notes say how, and `berlina update` handles it.
+
+## Unreleased
+
+## 0.1.0 — 2026-12
+
+The first public release.
+
+- **Install with one command** on Ubuntu 24.04 (amd64, arm64) or on a Mac (macOS 14+, Apple silicon): a signed
+  release, a check of the machine first, questions in Spanish or English or an answers file, Docker installed if
+  missing (Colima on a Mac), the first admin, a first backup. Running it again repairs and changes nothing that is
+  right.
+- **Sign-in:** Authelia 4.39 in front of everything, passkeys and TOTP, second factor required for admins, single
+  sign-on (OpenID Connect) for the apps, groups per app. Caddy with Let's Encrypt certificates, or Berlina's own
+  certificate authority for a private network.
+- **Files:** drives and folders in the browser, uploads (resumable), downloads and zips, photo previews (JPEG, Sony and
+  Fuji RAW; no location leaves with them), trash, share links with an expiry and a password, who may see or change each folder.
+- **The machine:** containers and images (status, logs, resources, start, stop and restart), drives
+  connected or not, disk health, the status page.
+- **Looking after it:** encrypted nightly backups with restic (a folder or S3, the drives' files too), restore on the
+  same or a new machine, updates with a copy first and an automatic rollback, `doctor`, a support
+  bundle, a recovery kit, uninstall that keeps the data unless asked.
+- **Apps:** Uptime Kuma (checks and email alerts, behind Berlina's login) and Charlie (LibreChat with the AI provider
+  you choose: Mistral, OpenAI, Anthropic, any OpenAI-compatible API, Ollama).
+- **The market:** a catalog of apps and the paid services they replace, with prices checked on the vendors' pages, and
+  a Market assistant in Charlie that only answers from it and can send an install request.
