@@ -20,3 +20,4 @@ ssl/
 modules/*/generated/
 # Mac installs: a custom control folder or Colima profile (bin/berlina writes it)
 .mac-dirs
+.wrangler/
