@@ -3,12 +3,16 @@
 # verification code from `berlina code`, TOTP registration, second factor, then Berlina's OIDC sign-in as an
 # admin. Fails (exit 1) unless every step works. Used by .github/workflows/install-test.yml.
 #   sudo [JAR=FILE] bash tests/install/2fa.sh ADMIN_USER ADMIN_PASSWORD_FILE
+# On a Mac (tests/install/macos.sh), as the Mac's user: CA=<control>/secrets/caddy/root.crt, and RESOLVE_TO=127.0.0.1
+# sends the test names there without /etc/hosts.
 set -u
 USER_NAME=$1 PW_FILE=$2
-CA=/var/lib/berlina/secrets/caddy/root.crt
+CA=${CA:-/var/lib/berlina/secrets/caddy/root.crt}
+R=()
+if [ -n "${RESOLVE_TO:-}" ]; then for h in auth berlina status chat; do R+=(--resolve "$h.example.test:443:$RESOLVE_TO"); done; fi
 # JAR=FILE keeps the signed-in session's cookies there (tests/install/modules.sh signs in to the apps with them).
 if [ -n "${JAR:-}" ]; then J=$JAR; else J=$(mktemp); trap 'rm -f $J' EXIT; fi
-C() { curl -sS --cacert $CA -c $J -b $J "$@"; }
+C() { curl -sS --cacert "$CA" "${R[@]}" -c $J -b $J "$@"; }
 AUTH=https://auth.example.test
 totp() { python3 -I -c '
 import base64,hmac,hashlib,struct,sys,time
@@ -20,7 +24,7 @@ jq -n --arg u "$USER_NAME" --arg p "$(cat "$PW_FILE")" '{username:$u,password:$p
 C -o /dev/null -w 'berlina sign-in with one factor -> %{url_effective} %{http_code}\n' -L https://berlina.example.test/auth/login
 echo "-- elevation (the code Authelia would email)"
 C -X POST $AUTH/api/user/session/elevation | jq -c '{status}'
-CODE=$(berlina code | sed -n 's/^\(Code\|Código\): //p'); echo "berlina code -> ${#CODE} characters"
+CODE=$(berlina code | sed -nE 's/^(Code|Código): //p'); echo "berlina code -> ${#CODE} characters"
 jq -n --arg c "$CODE" '{otc:$c}' | C -X PUT -H 'Content-Type: application/json' --data-binary @- $AUTH/api/user/session/elevation | jq -c .
 echo "-- TOTP registration"
 SECRET=$(C -X PUT -H 'Content-Type: application/json' --data '{"algorithm":"SHA1","length":6,"period":30}' $AUTH/api/secondfactor/totp/register | jq -r .data.base32_secret)

@@ -26,12 +26,13 @@ _args = argparse.ArgumentParser(description='Write host status for Berlina')
 _args.add_argument('--out', required=True)
 _args.add_argument('--expect', default='')
 _args.add_argument('--jellyfin-status', default='')
+_args.add_argument('--colima-profile', default='default')
 ARGS = _args.parse_args()
 OUT = ARGS.out
 INTERVAL = 300
 EXPECTED_VOLUMES = [n for n in ARGS.expect.split(',') if n]
-JOB_PREFIXES = ('cloud.mody.charlie.', 'es.mody.berlina.', 'local.')
-COLIMA_YAML = os.path.join(HOME, '.colima', 'default', 'colima.yaml')
+JOB_PREFIXES = ('berlina.', 'cloud.mody.charlie.', 'es.mody.berlina.', 'local.')
+COLIMA_YAML = os.path.join(HOME, '.colima', ARGS.colima_profile or 'default', 'colima.yaml')
 JELLYFIN_STATUS = ARGS.jellyfin_status
 ENV = dict(os.environ, PATH='/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin')
 

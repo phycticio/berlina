@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Berlina on a Mac: the daily encrypted backup at backup.time (bin/berlina backup). Installed by
+     scripts/install-host-jobs.sh when berlina.yaml has backup.repository. A failure shows on the Server page.
+     If the Mac was asleep at that time, launchd runs it when it wakes. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>berlina.backup</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__CODE__/bin/berlina</string>
+    <string>backup</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>BERLINA_CONTROL_DIR</key>
+    <string>__CONTROL__</string>
+    <key>BERLINA_COLIMA_PROFILE</key>
+    <string>__COLIMA_PROFILE__</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>__BACKUP_HOUR__</integer>
+    <key>Minute</key>
+    <integer>__BACKUP_MINUTE__</integer>
+  </dict>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>Nice</key>
+  <integer>10</integer>
+  <key>StandardOutPath</key>
+  <string>__CONTROL__/logs/backup.log</string>
+  <key>StandardErrorPath</key>
+  <string>__CONTROL__/logs/backup.log</string>
+</dict>
+</plist>

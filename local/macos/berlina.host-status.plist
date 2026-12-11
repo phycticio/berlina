@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Berlina (berlina.mody.es): writes drive and host status every 5 minutes. Read-only.
+<!-- Berlina on a Mac: writes drive and host status every 5 minutes (local/host-status.py). Read-only.
      Installed by scripts/install-host-jobs.sh, which fills in the __NAMES__ from berlina.yaml (.config.env). -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>es.mody.berlina.host-status</string>
+  <string>berlina.host-status</string>
   <key>ProgramArguments</key>
   <array>
     <string>/usr/bin/python3</string>
@@ -17,6 +17,8 @@
     <string>__EXPECT__</string>
     <string>--jellyfin-status</string>
     <string>__JELLYFIN_STATUS__</string>
+    <string>--colima-profile</string>
+    <string>__COLIMA_PROFILE__</string>
   </array>
   <key>StartInterval</key>
   <integer>300</integer>

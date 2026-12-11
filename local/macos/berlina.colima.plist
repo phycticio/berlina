@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Berlina on a Mac: starts Berlina's Colima (Docker's VM) when the user logs in, once the drives it shares are
+     mounted (scripts/colima-start.sh). bin/berlina installs it, filling in the __NAMES__. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>berlina.colima</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__CODE__/scripts/colima-start.sh</string>
+    <string>__PROFILE__</string>
+    <string>__CONTROL__/colima-mounts.txt</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>__PATH__</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>__CONTROL__/logs/colima.log</string>
+  <key>StandardErrorPath</key>
+  <string>__CONTROL__/logs/colima.log</string>
+</dict>
+</plist>
