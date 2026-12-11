@@ -81,8 +81,7 @@ cmd_backup() {
   need_root backup
   load_config_env
   [ -n "${BACKUP_REPO:-}" ] || die "$(t 'Las copias no están configuradas (backup en /etc/berlina/berlina.yaml)' 'Backups are not set up (backup in /etc/berlina/berlina.yaml)')"
-  exec 9>/run/berlina-backup.lock
-  flock -n 9 || die "$(t 'Ya hay una copia en marcha' 'A backup is already running')"
+  take_lock backup || die "$(t 'Ya hay una copia en marcha' 'A backup is already running')"
   local host started=$SECONDS staging="$CONTROL/backup-staging" entry id path
   host=$(hostname -s)
   step "$(t 'Copia de Berlina' "Berlina's backup") → $BACKUP_REPO"
@@ -95,7 +94,7 @@ cmd_backup() {
   for entry in "${entries[@]}"; do
     [ -n "$entry" ] || continue
     id=${entry%%=*}; path=${entry#*=}
-    if [ -f "$path/.berlina-drive" ]; then
+    if drive_connected "$path"; then
       restic_run -v "$path:/drives/$id:ro" -- backup "/drives/$id" --host "$host" --tag "drive:$id" --exclude '.berlina-trash' --exclude '.berlina-uploads' --quiet
       ok "$(t 'Disco' 'Drive') $id"
     else
@@ -155,8 +154,11 @@ restore_for_install() { # install --restore REPO: a new server takes a backup's 
   cp -a "$staging/berlina/etc/." "$ETC/"
   cp -a "$staging/berlina/secrets/." "$CONTROL/secrets/"
   mkdir -p "$CONTROL/secrets/backup"; [ -s "$CONTROL/secrets/backup/restic.password" ] || install -m 600 "$R_PW" "$CONTROL/secrets/backup/restic.password"
-  # This machine's Docker group, not the old one's.
-  sed -i "s/^  docker_gid: .*/  docker_gid: $(stat -c %g /var/run/docker.sock)/" "$SETTINGS"
+  # This machine's folders, system and Docker group, not the old one's (a Linux backup can come back on a Mac).
+  local platform; platform=$(is_mac && echo macos-colima || echo linux)
+  edit_file "$SETTINGS" "/^  colima_profile: /d; s|^  project_dir: .*|  project_dir: $CODE|; s|^  control_dir: .*|  control_dir: $CONTROL|; s|^  docker_gid: .*|  docker_gid: $(docker_socket_gid)|; s|^  platform: .*|  platform: $platform|; s|^  dir: .*/previews\$|  dir: $CONTROL/previews|"
+  if is_mac; then edit_file "$SETTINGS" "s|^  platform: macos-colima\$|&\\
+  colima_profile: $COLIMA_PROFILE|"; fi
   local from; from=$(sed -n 's/^BERLINA_VERSION=//p' "$staging/berlina/release.env" 2>/dev/null)
   [ -z "$from" ] || [ "$from" = "$(version)" ] || warn "$(t "La copia es de la versión $from; esta es la $(version)" "The backup is from version $from; this is $(version)")"
   ok "$(t 'Ajustes y secretos de la copia' "The backup's settings and secrets")"
@@ -179,10 +181,12 @@ recovery_kit() {
     [[ $BACKUP_REPO == s3:* ]] && echo "$(t 'Claves S3' 'S3 keys'): $CONTROL/secrets/backup/s3.env ($(t 'guárdalas también' 'keep them too'))"
     echo "$(t 'Administrador' 'Admin'): ${admin:-?}"
     echo
-    t 'Para rehacer Berlina en un servidor nuevo (Ubuntu 24.04; apunta el DNS a él):' 'To rebuild Berlina on a new server (Ubuntu 24.04; point DNS at it):'; echo
-    echo "  1. printf '%s' '<$(t 'contraseña' 'password')>' > /root/restic.password && chmod 600 /root/restic.password"
-    echo "  2. curl -fsSL https://berlina.mody.cloud/install.sh | sudo sh -s -- --restore $BACKUP_REPO --restore-password-file /root/restic.password"
-    [[ $BACKUP_REPO == s3:* ]] && echo "     $(t 'y además' 'plus') --restore-env-file /root/s3.env"
+    t 'Para rehacer Berlina en un servidor nuevo (Ubuntu 24.04, o un Mac con macOS 14 o más nuevo; apunta el DNS a él):' 'To rebuild Berlina on a new server (Ubuntu 24.04, or a Mac with macOS 14 or newer; point DNS at it):'; echo
+    local pwf=/root/restic.password s3f=/root/s3.env as="sudo "
+    is_mac && { pwf='~/restic.password'; s3f='~/s3.env'; as=""; }
+    echo "  1. printf '%s' '<$(t 'contraseña' 'password')>' > $pwf && chmod 600 $pwf"
+    echo "  2. curl -fsSL https://berlina.mody.cloud/install.sh | ${as}sh -s -- --restore $BACKUP_REPO --restore-password-file $pwf"
+    [[ $BACKUP_REPO == s3:* ]] && echo "     $(t 'y además' 'plus') --restore-env-file $s3f"
     t '  Los discos (backup.drives) se recuperan aparte: sudo berlina restore-drive ID RUTA' '  Drives (backup.drives) are restored separately: sudo berlina restore-drive ID PATH'; echo
   } >"$f"
   chmod 600 "$f"
@@ -209,9 +213,9 @@ verify_release_files() { # DIR: SHA256SUMS signed with the key this release trus
   key=$(sed -n 's/^BERLINA_RELEASE_PUBKEY=//p' "$RELEASE_ENV" | base64 -d 2>/dev/null)
   [[ $key == *BEGIN* ]] || die "$(t 'Esta versión no lleva clave de firma: actualiza con install.sh' "This release has no signing key: update with install.sh")"
   printf '%s\n' "$key" >"$dir/release.pub"
-  openssl pkeyutl -verify -pubin -inkey "$dir/release.pub" -rawin -in "$dir/SHA256SUMS" -sigfile "$dir/SHA256SUMS.sig" >/dev/null 2>&1 \
+  openssl3 pkeyutl -verify -pubin -inkey "$dir/release.pub" -rawin -in "$dir/SHA256SUMS" -sigfile "$dir/SHA256SUMS.sig" >/dev/null 2>&1 \
     || die "$(t 'La firma de la nueva versión no es de Berlina: no se cambia nada' "The new release's signature isn't Berlina's: nothing changed")"
-  (cd "$dir" && grep ' install.sh$' SHA256SUMS | sha256sum -c --status) || die "$(t 'install.sh no coincide con SHA256SUMS' "install.sh doesn't match SHA256SUMS")"
+  sha256_ok "$dir" install.sh || die "$(t 'install.sh no coincide con SHA256SUMS' "install.sh doesn't match SHA256SUMS")"
 }
 
 cmd_update() {
@@ -243,7 +247,7 @@ cmd_update() {
   step "$(t "La versión $target no arrancó bien: vuelvo a la $cur" "Version $target didn't start well: going back to $cur")"
   [ -d "$CODE.prev" ] || die "$(t "No está $CODE.prev: recupera a mano desde $CONTROL/pre-update" "$CODE.prev is missing: restore by hand from $CONTROL/pre-update")"
   rm -rf "$CODE.failed"; mv "$CODE" "$CODE.failed"; mv "$CODE.prev" "$CODE"
-  ln -sf "$CODE/bin/berlina" /usr/local/bin/berlina
+  ln -sf "$CODE/bin/berlina" "$CMD_LINK"
   restore_volumes_from "$CONTROL/pre-update"
   "$CODE/bin/berlina" install || die "$(t 'Tampoco arranca la versión anterior: mira el log' "The previous version doesn't start either: see the log")"
   die "$(t "Actualización fallida; Berlina sigue en la $cur. La versión que falló está en $CODE.failed" "Update failed; Berlina is back on $cur. The failed version is in $CODE.failed")"
@@ -267,9 +271,9 @@ cmd_doctor() {
   step "$(t 'Certificados' 'Certificates')"
   local h end days
   for h in ${BERLINA_URL#https://} ${BERLINA_SIGN_IN_URLS//https:\/\//} ${BERLINA_MODULE_HOSTS:-}; do
-    end=$(echo | timeout 10 openssl s_client -connect 127.0.0.1:443 -servername "$h" 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2)
+    end=$(echo | with_timeout 10 openssl s_client -connect 127.0.0.1:443 -servername "$h" 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2)
     if [ -z "$end" ]; then echo "  ✗ $h: $(t 'sin certificado' 'no certificate')"; bad=$((bad + 1)); continue; fi
-    local secs=$(( $(date -d "$end" +%s) - $(date +%s) ))
+    local secs=$(( $(to_epoch "$end") - $(date +%s) ))
     days=$((secs / 86400))
     if [ $secs -le 0 ]; then echo "  ✗ $h: $(t 'certificado caducado' 'certificate expired')"; bad=$((bad + 1))
     elif [ "${BERLINA_PROXY_TLS:-}" = internal ]; then ok "$h: $(t "autoridad de Berlina, Caddy lo renueva solo (quedan $((secs / 3600)) h)" "Berlina's authority, Caddy renews it by itself ($((secs / 3600)) h left)")"
@@ -283,9 +287,11 @@ cmd_doctor() {
   IFS=':' read -ra paths <<<"${BERLINA_DRIVE_PATHS:-}"
   for path in "${paths[@]}"; do
     [ -n "$path" ] || continue
-    if [ -f "$path/.berlina-drive" ]; then ok "$path"; else warn "$path: $(t 'sin .berlina-drive (Berlina lo ve como no conectado)' 'no .berlina-drive (Berlina sees it as not connected)')"; fi
+    if drive_connected "$path"; then ok "$path"
+    elif is_mac; then warn "$path: $(t 'no está montado' 'is not mounted')"
+    else warn "$path: $(t 'sin .berlina-drive (Berlina lo ve como no conectado)' 'no .berlina-drive (Berlina sees it as not connected)')"; fi
   done
-  local age; age=$(( $(date +%s) - $(stat -c %Y "$CONTROL/status/host.json" 2>/dev/null || echo 0) ))
+  local age; age=$(( $(date +%s) - $(file_mtime "$CONTROL/status/host.json") ))
   if [ $age -lt 900 ]; then ok "$(t 'Estado del servidor al día' 'Server status up to date')"; else echo "  ✗ $(t "Estado del servidor sin actualizar desde hace $((age / 60)) min" "Server status not updated for $((age / 60)) min")"; bad=$((bad + 1)); fi
   step "$(t 'Copias' 'Backups')"
   if [ -z "${BACKUP_REPO:-}" ]; then warn "$(t 'Sin copias configuradas' 'No backups set up')"
@@ -293,13 +299,13 @@ cmd_doctor() {
     local last; last=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("last_ok",""))' "$CONTROL/status/backup.json" 2>/dev/null || true)
     if [ -z "$last" ] || [ "$last" = null ]; then echo "  ✗ $(t 'Todavía no hay ninguna copia' 'No backup yet')"; bad=$((bad + 1))
     else
-      age=$(( ($(date +%s) - $(date -d "$last" +%s)) / 3600 ))
+      age=$(( ($(date +%s) - $(to_epoch "$last")) / 3600 ))
       if [ $age -le 30 ]; then ok "$(t "Última copia hace $age h" "Last backup $age h ago")"; else echo "  ✗ $(t "Última copia hace $age h" "Last backup $age h ago")"; bad=$((bad + 1)); fi
     fi
-    if [[ $BACKUP_REPO == /* ]] && [ "$(df -P "$BACKUP_REPO" 2>/dev/null | awk 'NR==2 {print $1}')" = "$(df -P /var/lib | awk 'NR==2 {print $1}')" ]; then
+    if [[ $BACKUP_REPO == /* ]] && same_disk "$BACKUP_REPO" "$CONTROL"; then
       warn "$(t 'Las copias están en el mismo disco que Berlina: si el disco falla, se pierden las dos' "Backups are on the same disk as Berlina: if that disk fails, both are lost")"
     fi
-    systemctl is-enabled --quiet berlina-backup.timer 2>/dev/null && ok "$(t 'Copia diaria programada' 'Daily backup scheduled') (${BACKUP_TIME:-})" || { echo "  ✗ $(t 'La copia diaria no está programada' 'The daily backup is not scheduled')"; bad=$((bad + 1)); }
+    { if is_mac; then launchctl print "gui/$(id -u)/berlina.backup" >/dev/null 2>&1; else systemctl is-enabled --quiet berlina-backup.timer 2>/dev/null; fi; } && ok "$(t 'Copia diaria programada' 'Daily backup scheduled') (${BACKUP_TIME:-})" || { echo "  ✗ $(t 'La copia diaria no está programada' 'The daily backup is not scheduled')"; bad=$((bad + 1)); }
   fi
   echo
   [ $bad = 0 ] && ok "$(t 'Todo bien' 'All good')" || die "$(t "$bad problema(s)" "$bad problem(s)")"
@@ -310,8 +316,8 @@ cmd_support_bundle() {
   local dir out c
   dir=$(mktemp -d); out="$CONTROL/support-$(hostname -s)-$(date +%Y%m%d-%H%M%S).tar.gz"
   # Logs and settings, never secrets. Values after password=, secret=, token=, key= are hidden too.
-  redact() { sed -E 's/((password|passwd|secret|token|apikey|api_key|key)["'"'"']?[=:] *["'"'"']?)[^"'"'"' ,;&]+/\1<hidden>/Ig'; }
-  { echo "version: $(version)"; uname -a; . /etc/os-release; echo "$PRETTY_NAME"; docker version --format 'docker {{.Server.Version}} api {{.Server.APIVersion}}'; } >"$dir/versions.txt" 2>&1
+  redact() { perl -pe 's/((password|passwd|secret|token|apikey|api_key|key)["\x27]?[=:] *["\x27]?)[^"\x27 ,;&]+/$1<hidden>/gi'; }
+  { echo "version: $(version)"; uname -a; os_name; echo; docker version --format 'docker {{.Server.Version}} api {{.Server.APIVersion}}'; } >"$dir/versions.txt" 2>&1
   compose ps -a >"$dir/compose-ps.txt" 2>&1
   load_config_env
   for c in ${BERLINA_CONTAINERS:-}; do docker logs --tail 300 "$c" 2>&1 | redact >"$dir/log-$c.txt"; done
@@ -319,7 +325,9 @@ cmd_support_bundle() {
   cp "$CONTROL/status/host.json" "$dir/" 2>/dev/null || true
   ls -t "$CONTROL"/logs/install-*.log 2>/dev/null | head -3 | while read -r f; do redact <"$f" >"$dir/$(basename "$f")"; done
   cmd_doctor >"$dir/doctor.txt" 2>&1 || true
-  journalctl -u 'berlina-*' --since -2d --no-pager 2>/dev/null | tail -300 | redact >"$dir/jobs.txt"
+  if is_mac; then   # the launchd jobs' logs (a job that hasn't run yet has none)
+    { for f in "$CONTROL"/logs/{host-status,backup,colima}.log; do [ -f "$f" ] && { echo "== $(basename "$f")"; tail -n 100 "$f"; }; done; true; } | redact >"$dir/jobs.txt"
+  else journalctl -u 'berlina-*' --since -2d --no-pager 2>/dev/null | tail -300 | redact >"$dir/jobs.txt"; fi
   tar -czf "$out" -C "$dir" . && chmod 600 "$out"; rm -rf "$dir"
   ok "$out"
   t '  Contiene versiones, estado, logs recientes y los ajustes (con dominios y emails), nunca secretos. Revísalo antes de enviarlo.' '  It holds versions, status, recent logs and the settings (with domains and emails), never secrets. Look through it before sending it.'; echo
@@ -341,9 +349,19 @@ cmd_uninstall() {
   if [ $purge = 1 ]; then compose down -v --remove-orphans >/dev/null 2>&1 || true; else compose down --remove-orphans >/dev/null 2>&1 || true; fi
   ok "$(t 'Contenedores' 'Containers')"
   local u
-  for u in /etc/systemd/system/berlina-*; do [ -e "$u" ] || continue; systemctl disable --now "$(basename "$u")" >/dev/null 2>&1 || true; rm -f "$u"; done
-  systemctl daemon-reload; ok "$(t 'Tareas del servidor' 'Server jobs')"
-  rm -f /usr/local/bin/berlina
+  if is_mac; then
+    for u in "$HOME"/Library/LaunchAgents/berlina.*.plist; do
+      [ -e "$u" ] || continue; launchctl bootout "gui/$(id -u)/$(basename "$u" .plist)" 2>/dev/null || true; rm -f "$u"
+    done
+    ok "$(t 'Tareas del servidor' 'Server jobs')"
+    # The data (Docker volumes) lives in Colima's disk: stopped, it stays; deleted only with --purge.
+    if [ $purge = 1 ]; then colima delete -f --data -p "$COLIMA_PROFILE" >/dev/null 2>&1 || true   # --data: Colima keeps Docker's disk otherwise; rm -f "$CONTROL/colima-mounts.txt"; ok "$(t 'Máquina virtual de Docker borrada' "Docker's virtual machine deleted") (Colima $COLIMA_PROFILE)"
+    else colima stop -p "$COLIMA_PROFILE" >/dev/null 2>&1 || true; ok "$(t 'Máquina virtual de Docker parada (sus datos se quedan)' "Docker's virtual machine stopped (its data stays)") (Colima $COLIMA_PROFILE)"; fi
+  else
+    for u in /etc/systemd/system/berlina-*; do [ -e "$u" ] || continue; systemctl disable --now "$(basename "$u")" >/dev/null 2>&1 || true; rm -f "$u"; done
+    systemctl daemon-reload; ok "$(t 'Tareas del servidor' 'Server jobs')"
+  fi
+  rm -f "$CMD_LINK"
   if [ $purge = 1 ]; then
     rm -rf "$ETC" "$CODE.prev" "$CODE.failed"
     find "$CONTROL" -mindepth 1 -maxdepth 1 ! -name backups -exec rm -rf {} +

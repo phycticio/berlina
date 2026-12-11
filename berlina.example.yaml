@@ -8,6 +8,7 @@ server:
   project_dir: /opt/berlina               # the project folder on the server
   control_dir: /var/lib/berlina-control   # outside the project: secrets/, status/, logs/, backups/, bin/
   platform: linux                         # linux, or macos-colima (Docker in Colima on a Mac)
+  # colima_profile: berlina              # macos-colima only: the Colima profile Docker runs in (default: default)
   # docker_gid: 999                       # the group that owns /var/run/docker.sock on the server; found
   #                                       # automatically when config.mjs runs there (991 on macos-colima)
 

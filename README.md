@@ -51,6 +51,10 @@ Installs made with the installer can add apps that sign in through Berlina: in t
 - **Install requests:** after the person agrees, `request_install` emails the consultant (`modules.charlie.market.leads_to`, needs mail) and keeps a copy that admins see in Berlina (Activity → Requests). `modules.charlie.market.support.eur_month` adds the upkeep plan to the savings estimates. Answers file: `MARKET_LEADS_TO`, `MARKET_SUPPORT_EUR`.
 - `tests/market/eval.mjs` asks the ten test questions in `tests/market/questions.yaml` to a real model (any OpenAI-compatible API) and checks the answers. On 2026-12-10 Qwen3.5-397B and Mistral-Small-4 both answered 10/10 (through Infomaniak AI). Details: PLAN-product.md → Phase 6 as built.
 
+## Installing on a Mac (phase 7, 2026-12-11)
+
+On a Mac with macOS 14 or newer and Homebrew, as the Mac's own user (no sudo): `curl -fsSL https://berlina.mody.cloud/install.sh | sh`. The code goes in `~/berlina`, settings and data in `~/berlina-control` (`etc/berlina.yaml`, `secrets/`, backups); the commands are the same as on Linux without `sudo` (`berlina code`, `berlina backup`, `berlina doctor`…). Docker runs in a Colima VM of its own (profile `berlina`, half the Mac's memory up to 8 GB) that shares the home folder and each drive under `/Volumes`; launchd jobs start it at login once the drives are mounted (`berlina.colima`), write the Server page's status (`berlina.host-status`) and make the nightly backup (`berlina.backup`). The Mac must stay awake and logged in (preflight says how). Details: PLAN-product.md → Phase 7 as built.
+
 ## Running on Linux with Caddy (phase 2, 2026-12-08)
 
 `server.platform: linux` and `proxy.type: caddy` in `berlina.yaml` (see `berlina.example.yaml` and PLAN-product.md → Phase 2 as built). On the server, as root: `bash scripts/gen-secrets.sh`, `bash scripts/install-host-jobs.sh`, `bash scripts/drive-marker.sh`, `docker compose up -d app`, `bash scripts/create-admin.sh` (Authelia won't start before there is a user), then `docker compose up -d`. The one-script installer (phase 3) will do these steps.

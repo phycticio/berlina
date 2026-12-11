@@ -1,6 +1,7 @@
-#!/bin/bash
-# berlina: installs and looks after Berlina on this server (Ubuntu 24.04). install.sh puts the release in
-# /opt/berlina and runs `berlina install`; running it again repairs and changes nothing that is already right.
+#!/usr/bin/env bash
+# berlina: installs and looks after Berlina on this server (Ubuntu 24.04, or a Mac with macOS 14 or newer).
+# install.sh puts the release in /opt/berlina and runs `berlina install`; running it again repairs and changes
+# nothing that is already right.
 #
 #   sudo berlina install [--answers FILE] [--image-tar FILE] [--lang es|en] [--skip-dns-check]
 #                        [--restore REPO --restore-password-file FILE [--restore-env-file S3ENV]]   (a new server from a backup)
@@ -21,14 +22,22 @@
 #   /opt/berlina                 this release's code and the files generated from the settings
 #   /etc/berlina/berlina.yaml    the settings (made by the wizard; edit and run `berlina install` again)
 #   /var/lib/berlina             secrets/, status/, logs/, bin/, previews/ (the control folder)
+# On a Mac: the same commands without sudo; ~/berlina, ~/berlina-control/etc/berlina.yaml and ~/berlina-control.
+# Docker runs in a Colima VM of its own (profile "berlina"), started when the Mac's user logs in.
 # Passwords are read from the terminal or from files; they never appear in arguments, logs or the settings.
+
+# bash 4 or newer (a Mac's own is 3.2: then Homebrew's).
+if [ -z "${BASH_VERSINFO:-}" ] || [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
+  for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do [ -x "$b" ] && exec "$b" "$0" "$@"; done
+  echo "berlina needs bash 4 or newer (on a Mac: brew install bash)" >&2; exit 1
+fi
 set -euo pipefail
 umask 022
 
 CODE="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
-ETC=/etc/berlina
+# CONTROL, ETC, CMD_LINK and the helpers that differ between Linux and macOS
+. "$CODE/scripts/lib/platform.sh"
 SETTINGS="$ETC/berlina.yaml"
-CONTROL=/var/lib/berlina
 RELEASE_ENV="$CODE/release.env"
 UI_LANG=${BERLINA_LANG:-}
 ANSWERS=""
@@ -40,7 +49,7 @@ R_REPO=""; R_PW=""; R_ENV=""; RESTORED_DIR=""
 # ---------------------------------------------------------------- output (Spanish or English)
 
 if [ -z "$UI_LANG" ]; then case "${LANG:-}" in es*) UI_LANG=es ;; *) UI_LANG=en ;; esac; fi
-t() { if [ "$UI_LANG" = es ]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
+t() { if [ "$UI_LANG" = es ]; then localise "$1"; else localise "$2"; fi; }
 if [ -t 1 ]; then B=$'\e[1m'; G=$'\e[32m'; Y=$'\e[33m'; R=$'\e[31m'; N=$'\e[0m'; else B=; G=; Y=; R=; N=; fi
 step() { printf '\n%s==> %s%s\n' "$B" "$1" "$N"; }
 ok() { printf '  %s✓%s %s\n' "$G" "$N" "$1"; }
@@ -70,8 +79,10 @@ yes_no() { # "question" default(y|n) -> exit status
 
 # ---------------------------------------------------------------- small helpers
 
-need_root() { [ "$(id -u)" = 0 ] || die "$(t 'Ejecútalo con sudo: sudo berlina' 'Run it with sudo: sudo berlina') $*"; }
-compose() { (cd "$CODE" && docker compose "$@"); }
+need_root() { need_admin "$@"; }   # root on Linux, the Mac's user on macOS (scripts/lib/platform.sh)
+compose() { # Homebrew's docker-compose on a Mac (not set up as a docker plugin there)
+  if is_mac; then (cd "$CODE" && docker-compose "$@"); else (cd "$CODE" && docker compose "$@"); fi
+}
 valid_host() { [[ $1 =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]]; }
 valid_email() { [[ $1 =~ ^[^[:space:]@\"\'\<\>\`\$\\]+@[a-z0-9.-]+$ ]]; }
 yaml_str() { # a YAML double-quoted string
@@ -98,30 +109,31 @@ answer() { printf '%s' "${A[$1]:-}"; }
 preflight() {
   step "$(t 'Comprobaciones' 'Checks')"
   local problems=0
-  . /etc/os-release 2>/dev/null || true
-  if [ "${ID:-}" = ubuntu ] && [ "${VERSION_ID:-}" = 24.04 ]; then ok "${PRETTY_NAME}"
-  else warn "$(t "Probado en Ubuntu 24.04; esto es ${PRETTY_NAME:-desconocido}" "Tested on Ubuntu 24.04; this is ${PRETTY_NAME:-unknown}")"; fi
-  case "$(uname -m)" in
-    x86_64 | aarch64) ok "$(uname -m)" ;;
-    *) die "$(t "Arquitectura no soportada: $(uname -m)" "Unsupported architecture: $(uname -m)")" ;;
-  esac
-  local mem_kb; mem_kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
-  if [ "$mem_kb" -lt 1400000 ]; then echo "  ✗ $(t 'Memoria' 'Memory'): $((mem_kb / 1024)) MB < 1.5 GB"; problems=$((problems + 1))
-  elif [ "$mem_kb" -lt 3500000 ]; then warn "$(t 'Memoria' 'Memory'): $((mem_kb / 1024)) MB ($(t 'basta para el núcleo; Charlie necesitará 4 GB o más' 'enough for the core; Charlie will need 4 GB or more'))"
-  else ok "$(t 'Memoria' 'Memory'): $((mem_kb / 1024)) MB"; fi
-  local free_kb; free_kb=$(df -Pk /var/lib | awk 'NR==2 {print $4}')
-  if [ "$free_kb" -lt 10000000 ]; then echo "  ✗ $(t 'Espacio libre en /var/lib' 'Free space on /var/lib'): $((free_kb / 1048576)) GB < 10 GB"; problems=$((problems + 1))
-  else ok "$(t 'Espacio libre en /var/lib' 'Free space on /var/lib'): $((free_kb / 1048576)) GB"; fi
-  if [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ]; then ok "$(t 'Hora sincronizada' 'Clock in sync')"
+  if os_supported; then ok "$(os_name)"
+  elif is_mac; then echo "  ✗ $(os_name): $(t 'hace falta macOS 14 o más nuevo' 'macOS 14 or newer is needed')"; problems=$((problems + 1))
+  else warn "$(t "Probado en Ubuntu 24.04; esto es $(os_name)" "Tested on Ubuntu 24.04; this is $(os_name)")"; fi
+  arch_name >/dev/null && ok "$(arch_name)" || die "$(t "Arquitectura no soportada: $(uname -m)" "Unsupported architecture: $(uname -m)")"
+  local mem; mem=$(mem_mb)
+  # On a Mac, Docker's VM gets half the memory (scripts/lib/platform.sh: colima_vm_size).
+  is_mac && mem=$((mem / 2))
+  if [ "$mem" -lt 1400 ]; then echo "  ✗ $(t 'Memoria para Berlina' 'Memory for Berlina'): $mem MB < 1.5 GB"; problems=$((problems + 1))
+  elif [ "$mem" -lt 3500 ]; then warn "$(t 'Memoria para Berlina' 'Memory for Berlina'): $mem MB ($(t 'basta para el núcleo; Charlie necesitará 4 GB o más' 'enough for the core; Charlie will need 4 GB or more'))"
+  else ok "$(t 'Memoria para Berlina' 'Memory for Berlina'): $mem MB"; fi
+  local where; where=$(is_mac && echo "$HOME" || echo /var/lib)
+  local free; free=$(free_gb "$where")
+  if [ "${free:-0}" -lt 10 ]; then echo "  ✗ $(t "Espacio libre en $where" "Free space on $where"): ${free:-0} GB < 10 GB"; problems=$((problems + 1))
+  else ok "$(t "Espacio libre en $where" "Free space on $where"): $free GB"; fi
+  if clock_in_sync; then ok "$(t 'Hora sincronizada' 'Clock in sync')"
+  elif is_mac; then warn "$(t 'La hora no está sincronizada (los códigos de 2FA dependen de ella): Ajustes > General > Fecha y hora' 'The clock is not in sync (2FA codes depend on it): Settings > General > Date & Time')"
   else warn "$(t 'La hora no está sincronizada (los códigos de 2FA dependen de ella): timedatectl set-ntp true' 'The clock is not in sync (2FA codes depend on it): timedatectl set-ntp true')"; fi
   local code; code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' https://registry-1.docker.io/v2/ 2>/dev/null || true)
   if [ "$code" = 401 ] || [ "$code" = 200 ]; then
     ok "$(t 'Salida a internet (registro de imágenes)' 'Internet access (image registry)')"
   else echo "  ✗ $(t 'No llego a registry-1.docker.io' 'Cannot reach registry-1.docker.io')"; problems=$((problems + 1)); fi
   if ! docker ps --filter name=^berlina_caddy$ --format '{{.Names}}' 2>/dev/null | grep -q .; then
-    local p
+    local p who
     for p in 80 443; do
-      if ss -ltnH "sport = :$p" 2>/dev/null | grep -q .; then echo "  ✗ $(t "El puerto $p ya está en uso" "Port $p is already in use"): $(ss -ltnpH "sport = :$p" | head -1 | sed 's/.*users:((\("[^"]*"\).*/\1/')"; problems=$((problems + 1))
+      if who=$(port_owner $p); then echo "  ✗ $(t "El puerto $p ya está en uso" "Port $p is already in use"): $who"; problems=$((problems + 1))
       else ok "$(t "Puerto $p libre" "Port $p free")"; fi
     done
   fi
@@ -131,9 +143,13 @@ preflight() {
     # The socket proxy speaks API 1.47 (Docker 27.3 and newer).
     if [ "$(printf '%s\n%s\n' 1.47 "$api" | sort -V | head -1)" = 1.47 ] && [ "$(printf '%s\n%s\n' "$min" 1.47 | sort -V | head -1)" = "$min" ]; then ok "Docker $(docker version --format '{{.Server.Version}}') (API $api)"
     else echo "  ✗ Docker API $min–$api $(t 'no incluye la 1.47' 'does not include 1.47')"; problems=$((problems + 1)); fi
+  elif is_mac; then
+    ok "$(t 'Docker se instalará con Homebrew, en su propia máquina virtual (Colima)' "Docker will be installed with Homebrew, in a virtual machine of its own (Colima)")"
+    command -v brew >/dev/null || { echo "  ✗ $(t 'Falta Homebrew: https://brew.sh' 'Homebrew is missing: https://brew.sh')"; problems=$((problems + 1)); }
   else
     ok "$(t 'Docker no está instalado: se instalará desde los paquetes de Ubuntu' "Docker isn't installed: it will be installed from Ubuntu's packages")"
   fi
+  is_mac && mac_server_checks
   [ $problems = 0 ] && return 0
   [ -n "${DOCTOR:-}" ] && return 1
   die "$(t "$problems problema(s): arréglalos y vuelve a ejecutar sudo berlina install" "$problems problem(s): fix them and run sudo berlina install again")"
@@ -142,6 +158,11 @@ preflight() {
 # ---------------------------------------------------------------- docker
 
 install_docker() {
+  if is_mac; then   # Homebrew's colima and docker; Colima starts with the shares it had (the drives come after the wizard)
+    mac_packages
+    colima_up early
+    return
+  fi
   if command -v docker >/dev/null && docker compose version >/dev/null 2>&1; then return; fi
   step "$(t 'Instalando Docker (paquetes de Ubuntu)' "Installing Docker (Ubuntu's packages)")"
   if [ ! -s /etc/docker/daemon.json ]; then
@@ -195,7 +216,7 @@ wizard() {
     local e; ask e "$(t 'Elige' 'Choose')" 1
     if [ "$e" = 2 ]; then EXPOSURE=private; else EXPOSURE=public; fi
     if [ "$EXPOSURE" = public ]; then ask ACME_EMAIL "$(t "Email para Let's Encrypt (avisos de certificados)" "Email for Let's Encrypt (certificate notices)")"; fi
-    ask TZ_NAME "$(t 'Zona horaria' 'Time zone')" "$(timedatectl show -p Timezone --value 2>/dev/null || echo UTC)"
+    ask TZ_NAME "$(t 'Zona horaria' 'Time zone')" "$(default_timezone)"
     echo >"$TTY"; t 'La primera cuenta de administración:' 'The first admin account:' >"$TTY"; echo >"$TTY"
     ask ADMIN_USER "$(t 'Usuario' 'Username')"
     ask ADMIN_NAME "$(t 'Nombre completo' 'Full name')"
@@ -203,7 +224,7 @@ wizard() {
     DRIVES=""
     echo >"$TTY"
     t 'Discos o carpetas que verá el gestor de archivos (Intro sin ruta para terminar).' 'Drives or folders for the file manager (Enter without a path to finish).' >"$TTY"; echo >"$TTY"
-    local mounts; mounts=$(findmnt -rn -o TARGET | grep -E '^(/mnt|/media|/srv)/' | tr '\n' ' ' || true)
+    local mounts; mounts=$(drive_suggestions)
     [ -n "$mounts" ] && printf '  %s %s\n' "$(t 'Montados ahora:' 'Mounted now:')" "$mounts" >"$TTY"
     while :; do
       local p n w id
@@ -347,7 +368,8 @@ modules_after_start() { # a restored database back in (after a restore), then ea
 
 write_settings() {
   local gid drives_yaml="" entry id name path rw
-  gid=$(stat -c %g /var/run/docker.sock)
+  gid=$(docker_socket_gid)
+  [[ $gid =~ ^[0-9]+$ ]] || die "$(t 'No sé qué grupo tiene el socket de Docker' "Can't tell which group owns Docker's socket")"
   IFS=';' read -ra entries <<<"${DRIVES:-}"
   for entry in "${entries[@]}"; do
     [ -n "$entry" ] || continue
@@ -367,7 +389,7 @@ write_settings() {
     echo "server:"
     echo "  project_dir: $CODE"
     echo "  control_dir: $CONTROL"
-    echo "  platform: linux"
+    if is_mac; then echo "  platform: macos-colima"; echo "  colima_profile: $COLIMA_PROFILE"; else echo "  platform: linux"; fi
     echo "  docker_gid: $gid"
     echo "site:"
     echo "  url: https://$BERLINA_HOST"
@@ -428,6 +450,12 @@ pull_others() { # Authelia, Caddy, the socket proxy (after render: the generated
 
 render() {
   step "$(t 'Generando la configuración' 'Writing the configuration')"
+  # Docker makes an empty folder where a bind-mounted file is missing (containers that started before the files
+  # existed, e.g. after a restore); the files can't be written over it.
+  local f
+  for f in compose.override.yaml .config.env authelia/generated/configuration.yml caddy/generated/Caddyfile; do
+    [ -d "$CODE/$f" ] && rmdir "$CODE/$f" 2>/dev/null || true
+  done
   # config.mjs runs inside Berlina's image (the server has no Node of its own) and writes into $CODE.
   docker run --rm --user 0 --network none -e BERLINA_APP_IMAGE="$(app_image)" \
     -v "$CODE:/work" -v "$ETC:$ETC:ro" --entrypoint node "$(app_image)" \
@@ -437,7 +465,9 @@ render() {
 secrets() {
   step "$(t 'Secretos' 'Secrets')"
   mkdir -p "$CONTROL"/{secrets,status,logs,bin,previews}
-  chmod 755 "$CONTROL"; chmod 711 "$CONTROL/secrets"; chown 1000:1000 "$CONTROL/previews"
+  chmod 755 "$CONTROL"; chmod 711 "$CONTROL/secrets"
+  # The app (uid 1000) writes previews. On a Mac the files are the Mac user's, and Colima's shares let the VM write.
+  is_mac || chown 1000:1000 "$CONTROL/previews"
   if [ -n "${AI_KEY:-}" ]; then   # Charlie's AI provider key: never in the settings or the logs
     mkdir -p "$CONTROL/secrets/charlie"; chmod 700 "$CONTROL/secrets/charlie"
     printf '%s' "$AI_KEY" >"$CONTROL/secrets/charlie/ai.key"; chmod 600 "$CONTROL/secrets/charlie/ai.key"
@@ -448,14 +478,16 @@ secrets() {
   if [ -n "${SMTP_HOST:-}" ] && [ -n "${SMTP_PASSWORD:-}" ]; then
     printf '%s' "$SMTP_USER" >"$CONTROL/secrets/authelia/smtp.username"
     printf '%s' "$SMTP_PASSWORD" >"$CONTROL/secrets/authelia/smtp.password"
-    chmod 600 "$CONTROL/secrets/authelia"/smtp.*; chown 1000:1000 "$CONTROL/secrets/authelia"/smtp.*
+    chmod 600 "$CONTROL/secrets/authelia"/smtp.*; is_mac || chown 1000:1000 "$CONTROL/secrets/authelia"/smtp.*
     ok "$(t 'Acceso SMTP guardado' 'SMTP login saved')"
   fi
 }
 
 host_jobs() {
   step "$(t 'Tareas del servidor' 'Server jobs')"
-  (cd "$CODE" && bash scripts/install-host-jobs.sh && bash scripts/drive-marker.sh 2>/dev/null || true) | sed 's/^/  /'
+  # The drive marker is Linux's way to tell a disk from an empty mount point; a Mac asks macOS whether it is mounted.
+  if is_mac; then (cd "$CODE" && bash scripts/install-host-jobs.sh) | sed 's/^/  /'
+  else (cd "$CODE" && bash scripts/install-host-jobs.sh && bash scripts/drive-marker.sh 2>/dev/null || true) | sed 's/^/  /'; fi
 }
 
 wait_healthy() { # CONTAINER SECONDS
@@ -515,9 +547,9 @@ start() {
 check_dns() {
   [ $SKIP_DNS = 1 ] && return
   step "DNS"
-  local h ips mine; mine=$(hostname -I 2>/dev/null)
+  local h ips mine; mine=$(my_ips)
   for h in "$BERLINA_HOST" "$AUTH_HOST" $(has_module kuma && echo "$KUMA_HOST") $(has_module charlie && echo "$CHARLIE_HOST"); do
-    ips=$(getent ahostsv4 "$h" | awk '{print $1}' | sort -u | tr '\n' ' ')
+    ips=$(resolve_v4 "$h")
     if [ -z "$ips" ]; then
       if [ "$EXPOSURE" = public ]; then die "$(t "$h no resuelve: crea el registro DNS (A) hacia la IP pública de este servidor" "$h doesn't resolve: create its DNS (A) record pointing at this server's public IP")"; fi
       warn "$(t "$h no resuelve: añádelo al DNS de la oficina o al archivo hosts de cada equipo" "$h doesn't resolve: add it to the office DNS or each device's hosts file")"
@@ -559,6 +591,10 @@ report() {
       echo
       t "IMPORTANTE: guarda una copia de $CONTROL/RECOVERY-KIT.txt fuera de este servidor (gestor de contraseñas o impresa)." "IMPORTANT: keep a copy of $CONTROL/RECOVERY-KIT.txt away from this server (a password manager, or printed)."; echo
       t '  Sin su contraseña las copias no sirven.' '  Without its password the backups are useless.'; echo
+    fi
+    if is_mac; then
+      echo
+      t "En este Mac, Berlina funciona mientras $(id -un) tenga la sesión iniciada (se arranca sola al iniciarla)." "On this Mac, Berlina runs while $(id -un) is logged in (it starts by itself at login)."; echo
     fi
     echo
     echo "$(t 'Ajustes' 'Settings'): $SETTINGS   ·   $(t 'Secretos' 'Secrets'): $CONTROL/secrets   ·   Log: $LOG"
@@ -602,6 +638,8 @@ cmd_install() {
   done
   [ -z "$R_REPO" ] || [ -s "$R_PW" ] || die "$(t '--restore necesita --restore-password-file' '--restore needs --restore-password-file')"
   mkdir -p "$CONTROL/logs"; chmod 755 "$CONTROL"
+  if is_mac; then printf 'BERLINA_CONTROL_DIR=%s\nBERLINA_COLIMA_PROFILE=%s\n' "$CONTROL" "$COLIMA_PROFILE" >"$CODE/.mac-dirs"; fi
+  ln -sf "$CODE/bin/berlina" "$CMD_LINK"   # install.sh made it; uninstall takes it away, and this brings it back
   LOG="$CONTROL/logs/install-$(date +%Y%m%d-%H%M%S).log"
   exec > >(tee -a "$LOG") 2>&1
   local started=$SECONDS
@@ -623,6 +661,7 @@ cmd_install() {
     write_settings
     save_answers
   fi
+  if is_mac; then colima_up; colima_login_job; fi   # the drives' shares, now that the settings name them
   check_dns
   get_image
   render     # first: the scripts below read the generated .config.env
@@ -643,7 +682,8 @@ cmd_status() {
   echo
   local last; last=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("last_ok",""))' "$CONTROL/status/backup.json" 2>/dev/null || true)
   echo "$(t 'Última copia' 'Last backup'): ${last:-$(t 'ninguna' 'none')}  ·  $(t 'repositorio' 'repository'): ${BACKUP_REPO:-$(t 'sin configurar' 'not set up')}"
-  systemctl list-timers 'berlina-*' --no-pager 2>/dev/null | sed -n '1,3p'
+  if is_mac; then launchctl list | awk '$3 ~ /^berlina\./ {print "  " $3 (($2 == "0" || $2 == "-") ? "" : " (last exit " $2 ")")}'
+  else systemctl list-timers 'berlina-*' --no-pager 2>/dev/null | sed -n '1,3p'; fi
 }
 
 cmd_code() {
@@ -791,5 +831,5 @@ case "${1:-}" in
   support-bundle) cmd_support_bundle ;;
   uninstall) shift; cmd_uninstall "$@" ;;
   app) shift; cmd_app "$@" ;;
-  *) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) awk 'NR > 1 && /^#/ {sub(/^# ?/, ""); print; next} NR > 1 {exit}' "$0"; exit 1 ;;
 esac
