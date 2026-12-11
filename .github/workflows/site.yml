@@ -1,0 +1,35 @@
+# Builds Berlina's website (site/build.mjs) from the catalog and docs/, and checks that its savings calculator gives
+# the same figures as the Market assistant (site/test.mjs). The built site is kept as an artifact for a look.
+name: site
+
+on:
+  pull_request:
+    paths: ['site/**', 'catalog/**', 'docs/**', 'scripts/catalog.mjs', 'app/server/catalog.ts', 'app/package.json', '.github/workflows/site.yml']
+  push:
+    branches: [main]
+    paths: ['site/**', 'catalog/**', 'docs/**', 'scripts/catalog.mjs', 'app/server/catalog.ts', 'app/package.json', '.github/workflows/site.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  site:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install the site's packages
+        run: npm ci --prefix site --ignore-scripts
+      - name: Build
+        run: node site/build.mjs
+      - name: The calculator matches the Market
+        run: cd site && node test.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: site/dist
+          retention-days: 7
