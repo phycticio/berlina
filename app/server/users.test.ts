@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, test } from 'node:test';
@@ -33,6 +33,16 @@ test('creating a user writes the Authelia users file', async () => {
   assert.deepEqual(doc.users.ben.groups, ['admins']);
   assert.equal(doc.users.ben.disabled, false);
   assert.ok(await verifyPassword(admin.password, doc.users.ben.password));
+});
+
+test('a change soon after another is written again after Authelia\'s reload cooldown', async () => {
+  const file = join(dir, 'quick.yml');
+  syncAutheliaUsers(file);
+  const first = statSync(file).mtimeMs;
+  syncAutheliaUsers(file); // within Authelia's half second: it would skip this one
+  syncAutheliaUsers(file); // one rewrite is enough for both
+  await new Promise((r) => setTimeout(r, 800));
+  assert.ok(statSync(file).mtimeMs - first >= 550, 'the file was written again after the cooldown');
 });
 
 test('rejects bad usernames, groups and passwords', async () => {

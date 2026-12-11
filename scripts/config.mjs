@@ -353,8 +353,11 @@ try {
   throw err;
 }
 for (const a of catalog.apps) a.installed = a.id === 'berlina' || modules.some((m) => m.id === a.module);
-const renderCtx = { ...moduleCtx, siteUrl, issuer, secrets, timezone, internalCa, backup, catalog, yaml: (v) => YAML.stringify(v, { lineWidth: 0 }) };
+const renderCtx = { ...moduleCtx, drives: drives.map(({ id, path, writable }) => ({ id, path, writable })), siteUrl, issuer, secrets, timezone, internalCa, backup, catalog, yaml: (v) => YAML.stringify(v, { lineWidth: 0 }) };
 const rendered = modules.map((m) => ({ id: m.id, name: m.mod.meta.name, meta: m.mod.meta, ...m.mod.render(m.settings, renderCtx) }));
+const userAttributes = {};
+const claimsPolicies = {};
+const oidcScopes = {};
 const moduleFiles = {};
 // A label with the hash of the files a container reads: when they change, Compose recreates it (Authelia, Caddy
 // and the modules read their configuration only when they start).
@@ -377,6 +380,13 @@ for (const m of modules) {
     oidcClients.push(c);
   }
   accessRules.push(...(r.accessRules ?? []));
+  // Claims an app needs beyond the standard ones: user attributes (CEL expressions on groups), claims policies, scopes.
+  for (const [kind, into] of [['userAttributes', userAttributes], ['claimsPolicies', claimsPolicies], ['scopes', oidcScopes]]) {
+    for (const [name, v] of Object.entries(r.authelia?.[kind] ?? {})) {
+      if (name in into) fail(`module ${m.id}: Authelia ${kind} "${name}" is defined twice`);
+      into[name] = v;
+    }
+  }
   if (r.route) caddy.routes.push(r.route);
 }
 const appVolumes = [
@@ -574,6 +584,8 @@ const autheliaParts = {
     : // No mail: one-time codes go to a file; admins see the latest one on Berlina's People page.
       { filesystem: { filename: '/config/notify/notification.txt' } },
   OIDC_POLICIES: Object.keys(oidcPolicies).length ? oidcPolicies : null,
+  OIDC_CLAIMS: Object.keys(claimsPolicies).length ? { claims_policies: claimsPolicies, scopes: oidcScopes } : null,
+  DEFINITIONS: Object.keys(userAttributes).length ? { definitions: { user_attributes: userAttributes } } : null,
   OIDC_CLIENTS: [
     {
       client_id: 'berlina',
