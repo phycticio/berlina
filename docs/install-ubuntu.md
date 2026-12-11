@@ -22,10 +22,10 @@ About 15 minutes, most of it waiting. You need root on the machine (`sudo`).
 ## 2. Run the installer
 
 ```sh
-curl -fsSL https://github.com/phycticio/berlina/releases/latest/download/install.sh | sudo sh
+curl -fsSL https://berlina.mody.cloud/install.sh | sudo sh
 ```
 
-To read it first: `curl -fsSLO https://github.com/phycticio/berlina/releases/latest/download/install.sh`, `less install.sh`,
+To read it first: `curl -fsSLO https://berlina.mody.cloud/install.sh`, `less install.sh`,
 then `sudo sh install.sh`. It downloads the release, checks its signature and checksum (nothing is installed if they
 don't match), puts it in `/opt/berlina` and starts `berlina install`, which:
 
@@ -47,7 +47,7 @@ For repeatable installs, put the answers in a file (every key is explained in
 
 ```sh
 sudo install -m 600 /dev/null /root/admin.password && sudo nano /root/admin.password   # the admin's password only
-curl -fsSL https://github.com/phycticio/berlina/releases/latest/download/install.sh | sudo sh -s -- --answers /root/answers.env
+curl -fsSL https://berlina.mody.cloud/install.sh | sudo sh -s -- --answers /root/answers.env
 ```
 
 Delete the password and key files afterwards; Berlina keeps its own copies under `/var/lib/berlina/secrets`.

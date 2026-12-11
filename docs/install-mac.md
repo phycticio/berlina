@@ -24,7 +24,7 @@ A Mac mini (or any Mac that can stay on) makes a quiet Berlina. Everything runs 
 ## 2. Run the installer
 
 ```sh
-curl -fsSL https://github.com/phycticio/berlina/releases/latest/download/install.sh | sh
+curl -fsSL https://berlina.mody.cloud/install.sh | sh
 ```
 
 It checks the release's signature, puts Berlina in `~/berlina`, links the `berlina` command into Homebrew's `bin` and

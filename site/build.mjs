@@ -18,8 +18,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
 const out = join(here, 'dist');
 const REPO = 'https://github.com/phycticio/berlina';
-const INSTALL = `${REPO}/releases/latest/download/install.sh`;
 const SITE = 'https://berlina.mody.cloud';
+// The latest release's signed installer, and the short address that _redirects sends there (shown on the pages).
+const INSTALL = `${REPO}/releases/latest/download/install.sh`;
+const SHORT = `${SITE}/install.sh`;
 const CONTACT = 'berlina@mody.cloud';
 
 const catalog = loadCatalog(root, YAML);
@@ -164,9 +166,9 @@ function installBlock(lang) {
 <h2>${t.installTitle}</h2>
 <p>${t.installLead}</p>
 <p class="label">${t.ubuntu}</p>
-<pre class="cmd"><code>curl -fsSL ${INSTALL} | sudo sh</code></pre>
+<pre class="cmd"><code>curl -fsSL ${SHORT} | sudo sh</code></pre>
 <p class="label">${t.mac}</p>
-<pre class="cmd"><code>curl -fsSL ${INSTALL} | sh</code></pre>
+<pre class="cmd"><code>curl -fsSL ${SHORT} | sh</code></pre>
 <p>${t.needs}</p>
 <p>${t.installMore}: <a href="/docs/install-ubuntu/">Ubuntu</a> · <a href="/docs/install-mac/">Mac</a> · <a href="/docs/after-install/">${lang === 'es' ? 'después de instalar' : 'after the install'}</a></p>
 </div></section>`;

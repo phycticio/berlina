@@ -5,6 +5,10 @@ release notes say how, and `berlina update` handles it.
 
 ## Unreleased
 
+- The install command is now `curl -fsSL https://berlina.mody.cloud/install.sh | sudo sh` (on a Mac `| sh`): the website
+  sends it to the latest release's signed installer. The recovery kit also prints the GitHub address, in case the
+  short one ever stops answering.
+
 ## 0.1.0 — 2026-12
 
 The first public release.
