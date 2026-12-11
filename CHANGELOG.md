@@ -5,6 +5,13 @@ release notes say how, and `berlina update` handles it.
 
 ## Unreleased
 
+- **Immich** (photos and videos, backed up from the phones) as a Berlina app: `sudo berlina app add immich`, or in the
+  installer. Sign in with Berlina only (Berlina's admins are Immich's admins), the photos in a drive's folder,
+  Immich's database in the nightly backup and back with `berlina restore`. Smart search and faces optional.
+- Apps can add claims to Berlina's sign-in (OpenID Connect), worked out from people's groups.
+- Fixed: two quick changes to people (a script creating two, say) could leave the second out of the sign-in service
+  until it restarted; and a first install with an app that keeps settings in a secret file could stop before
+  starting.
 - The install command is now `curl -fsSL https://berlina.mody.cloud/install.sh | sudo sh` (on a Mac `| sh`): the website
   sends it to the latest release's signed installer. The recovery kit also prints the GitHub address, in case the
   short one ever stops answering.

@@ -236,7 +236,7 @@ Things that belong in the offer and the contract, to check with a gestor or lawy
 | 7 | **macOS support** (Colima, launchd), from what home.local already does. **Built and tested on 2026-12-11 on this Mac (macOS 26, arm64): tests/install/macos.sh 22/22**, branch `macos` (see "Phase 7 as built") | The installer works on a clean Mac mini; home.local can move to it later |
 | 8 | **Public release v0.1.0.** Licence, `SECURITY.md`, docs site, signed release, name check. **v0.1.0 published on 2026-12-11** (PR #8; see "Phase 8 as built"); the outside acceptance test is still to do | Someone outside the project installs it from the docs alone |
 | 9 | **Websites.** **Changed on 2026-12-11 (owner's choice): a static site generated from this repository (`site/`), not a site of mody.cloud's multisite; live at https://berlina.mody.cloud since 2026-12-11** (Cloudflare Workers, PRs #9 and #10) (see "Phase 9 as built"). Originally: `berlina.mody.cloud`, a site of mody.cloud's WordPress multisite: what it is, the apps (generated from the catalog), a savings calculator, the documentation, the consultancy offer, a contact form; `https://berlina.mody.cloud/install.sh` redirects to the signed `install.sh` of the latest release. A Berlina section on phycticio.com links to it | Both are live and the install command on them works |
-| 10 | **More modules.** Office suite (Collabora Online or OnlyOffice Docs; both limit concurrent editors in their free editions, check before choosing), Immich, Jellyfin, Navidrome, money | Each one: installs with SSO on, backs up and restores, has a catalog entry |
+| 10 | **More modules.** **Immich built and tested on 2026-12-11** (branch `immich`; see "Phase 10 as built"). Office suite (Collabora Online or OnlyOffice Docs; both limit concurrent editors in their free editions, check before choosing), Immich, Jellyfin, Navidrome, money | Each one: installs with SSO on, backs up and restores, has a catalog entry |
 
 ### Phase 1 as built (2026-12-08)
 
@@ -344,6 +344,16 @@ Things that belong in the offer and the contract, to check with a gestor or lawy
 - **Still to do:** the legal notice the consultancy offer needs (LSSI: who sells it), and a Berlina section on phycticio.com.
 
 home.local is not migrated by this plan. It keeps running as it is, deploying from the same code with its private settings; moving it to the installer (behind its existing NPM) is a separate, later step.
+
+### Phase 10 as built: Immich (2026-12-11)
+
+- **`modules/immich`:** Immich v3.4.2 with its Postgres (VectorChord) and Valkey, images pinned by digest as in Immich's own compose file; the machine-learning service only with `machine_learning: true` (about 1.5 GB more memory). Photos in a writable drive's folder (`library: { drive, folder }`) or a Docker volume. Address `photos.<domain>`. The database is on an internal-only network with Valkey; nothing is published.
+- **Sign-in:** OIDC only. Immich's password login is off and its login page goes straight to Berlina; a first sign-in makes the account. Authelia's `immich` policy: admins with two factors, `family` and `immich` with one. Berlina's admins are Immich's admins through an `immich_role` claim. Modules can now add Authelia `definitions.user_attributes`, `claims_policies` and scopes (`render().authelia`), so the claim is worked out from groups. Immich's settings are a file (`IMMICH_CONFIG_FILE`) made from `modules/immich/generated/immich.json` plus the client secret by `hooks/secrets.sh`; Immich shows them read-only.
+- **Backup:** `pg_dump` into the snapshot (`hooks/backup.sh`); restore follows Immich's own steps (Immich stopped, the database made again, the dump loaded in one transaction with the `search_path` fix). The photos are the drive's (in `backup.drives`) or the volume's.
+- **Installer:** a wizard question (drive, folder, machine learning), `IMMICH_*` answers, `berlina app add immich --drive ID --folder F [--machine-learning]`, DNS check and report.
+- **Two core fixes found by the test:** the installer pulled images (and Compose read the env files) before the secrets step had made a module's env file, so a module with one failed on a first install; now secrets come first. And Authelia 4.39 skips a change to its users file within 0.5 s of the last reload and doesn't look again, so two quick changes (a script creating two people) left the second out until a restart; Berlina now writes the file again after the cooldown.
+- **Tested:** `tests/install/immich.sh` in a clean Ubuntu 24.04 arm64 VM (Lima), 17/17: install in 46 s; healthy; password login off; admin with two factors is Immich's admin; `family` a plain user; someone in no group refused; an upload lands in the drive's folder; backup with the dump; restore brings back the earlier photo and not the later one; install again changes nothing; doctor clean; app remove keeps the database and photos. By hand: `app add immich` brings it back with its data; `machine_learning: true` renders the ML service. The `immich-test` workflow runs it on amd64 and arm64.
+- **Not tested:** the phone apps (iPhone, Android) against a real install; large videos.
 
 ## Risks
 

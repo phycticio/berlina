@@ -1,0 +1,51 @@
+# Immich as a Berlina module on clean Ubuntu 24.04 runners (amd64 and arm64): install with Immich and its photos on a
+# drive, "Sign in with Berlina" (admins are Immich's admins, family plain users, others refused), an upload landing on
+# the drive, backup and restore of Immich's database, an unchanged rerun, app remove (tests/install/immich.sh).
+name: immich-test
+
+on:
+  pull_request:
+    paths: ['modules/immich/**', 'scripts/config.mjs', 'authelia/**', 'bin/berlina', 'scripts/lib/**', 'tests/install/immich.sh', 'tests/install/2fa.sh', '.github/workflows/immich-test.yml']
+  push:
+    branches: [main]
+    paths: ['modules/immich/**', 'scripts/config.mjs', 'authelia/**', 'bin/berlina', 'scripts/lib/**', 'tests/install/immich.sh', 'tests/install/2fa.sh', '.github/workflows/immich-test.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  immich:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the app image (type checks and tests run inside); a signed release with a throwaway key
+        run: |
+          docker build -t berlina-app:ci app
+          openssl genpkey -algorithm ed25519 -out /tmp/ci-release.pem
+          bash scripts/release.sh 0.0.0-ci berlina-app:ci /tmp/ci-release.pem /tmp/rel
+          docker save berlina-app:ci -o /tmp/rel/app.tar
+          docker image rm berlina-app:ci
+
+      - name: A drive, a backup folder and the test names
+        run: |
+          sudo truncate -s 2G /var/lib/media.img
+          sudo mkfs.ext4 -q /var/lib/media.img
+          sudo mkdir -p /mnt/media /mnt/backup
+          sudo mount -o loop /var/lib/media.img /mnt/media
+          echo '127.0.0.1 berlina.example.test auth.example.test photos.example.test' | sudo tee -a /etc/hosts
+
+      - name: Immich
+        run: sudo REL=/tmp/rel IMAGE_TAR=/tmp/rel/app.tar bash tests/install/immich.sh
+
+      - name: Logs on failure
+        if: failure()
+        run: |
+          for f in /tmp/i*.log; do echo "=== $f"; sudo tail -60 "$f"; done
+          cd /opt/berlina 2>/dev/null && sudo docker compose logs --tail 60 || true

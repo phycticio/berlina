@@ -5,7 +5,7 @@ name: Immich
 category:
   es: Fotos
   en: Photos
-status: planned
+status: available
 module: immich
 description:
   es: Las fotos y vídeos de todos, copiados solos desde el móvil, con álbumes compartidos, búsqueda y mapa.
