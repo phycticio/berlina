@@ -1,4 +1,4 @@
-import { renameSync, writeFileSync } from 'node:fs';
+import { renameSync, statSync, writeFileSync } from 'node:fs';
 import { stringify } from 'yaml';
 import { config } from './config.ts';
 import { db } from './db.ts';
@@ -197,11 +197,38 @@ export function revokeSessions(username: string, keepSessionId?: string): void {
   db().prepare('DELETE FROM sessions WHERE username = ? AND id != ?').run(username, keepSessionId ?? '');
 }
 
+// Authelia skips a change to the users file that comes within half a second of its last reload, and doesn't look
+// again (4.39: FileUserProvider.Reload's cooldown). A change that follows another that closely is written again
+// once the cooldown is over, so the last one always counts.
+const AUTHELIA_RELOAD_COOLDOWN_MS = 600;
+const rewrites = new Map<string, NodeJS.Timeout>(); // by file
+
 /**
  * Writes Authelia's users file from the database. Authelia watches the file and reloads it.
  * The file is replaced atomically, so Authelia never reads a half-written file.
  */
 export function syncAutheliaUsers(path = config.autheliaUsersFile): void {
+  let changedMsAgo = Infinity; // from the file, not this process: the command line writes it too
+  try {
+    changedMsAgo = Date.now() - statSync(path).mtimeMs;
+  } catch {
+    // no file yet
+  }
+  writeAutheliaUsers(path);
+  if (changedMsAgo < AUTHELIA_RELOAD_COOLDOWN_MS && !rewrites.has(path)) {
+    const timer = setTimeout(() => {
+      rewrites.delete(path);
+      try {
+        writeAutheliaUsers(path);
+      } catch (err) {
+        console.error(`Could not write Authelia's users file again: ${(err as Error).message}`);
+      }
+    }, AUTHELIA_RELOAD_COOLDOWN_MS);
+    rewrites.set(path, timer);
+  }
+}
+
+function writeAutheliaUsers(path: string): void {
   const rows = db().prepare('SELECT * FROM users ORDER BY username').all() as unknown as UserRow[];
   const users: Record<string, unknown> = {};
   for (const r of rows) {

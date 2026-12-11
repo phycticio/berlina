@@ -1,15 +1,16 @@
-# Apps: Uptime Kuma and Charlie
+# Apps: Uptime Kuma, Charlie and Immich
 
-Apps are optional. Choose them in the installer, with `MODULES=kuma,charlie` in an answers file, or later:
+Apps are optional. Choose them in the installer, with `MODULES=kuma,charlie,immich` in an answers file, or later:
 
 ```sh
 sudo berlina app list
 sudo berlina app add kuma
 sudo berlina app add charlie --ai-provider mistral --ai-key-file /root/ai.key
+sudo berlina app add immich --drive media --folder Immich
 sudo berlina app remove charlie            # keeps its data; --purge deletes it
 ```
 
-(On a Mac, without `sudo`.) Each app gets its own address — `status.<your domain>` and `chat.<your domain>` by default
+(On a Mac, without `sudo`.) Each app gets its own address — `status.<your domain>`, `chat.<your domain>` and `photos.<your domain>` by default
 (`--host` to choose) — which must point at the machine like Berlina's. People sign in to them through Berlina, once.
 
 Adding or removing an app restarts the sign-in service, which signs people out of the apps (not out of Berlina).
@@ -48,3 +49,25 @@ the upkeep plan. Apps that aren't available yet are marked as coming; when nothi
 
 If the person agrees, it sends an install request: by email to `modules.charlie.market.leads_to` (needs mail), and
 always kept in Berlina under **Activity → Requests**. It works best with a large model.
+
+## Immich: photos and videos from the phones
+
+[Immich](https://immich.app) keeps everyone's photos and videos at home: the official iPhone and Android apps back
+them up as they are taken, and the web shows them by date, place and album, shared or not.
+
+- **Who may use it:** admins (with their second factor; they are Immich's admins too), and people in the `family` or
+  `immich` groups. Each person has their own library. Immich's own password login is off: the web and the phone apps
+  sign in with Berlina, and someone's first sign-in makes their Immich account.
+- **The phone app:** enter the address (`https://photos.<your domain>`), then "Sign in with Berlina".
+- **Where the photos go:** a folder of a writable drive (`--drive ID --folder NAME`, or `modules.immich.library` in
+  the settings), or Docker's own storage if you name no drive. On a drive, add it to the backup (`backup.drives`) so
+  the photos are copied too; in Docker's storage they are copied with the rest. Immich's database (albums, faces,
+  who shared what) goes in the nightly backup as a dump, and `berlina restore` puts it back.
+- **Smart search, faces and duplicates** need Immich's machine-learning service: about 1.5 GB more memory, and it
+  downloads its models the first time. Off by default; `--machine-learning` (or `machine_learning: true`) turns it on.
+- **Settings** come from Berlina (the sign-in, the address, machine learning), so Immich's admin pages show them
+  read-only. The rest of Immich (storage templates, jobs, users' quotas) is set in Immich as usual.
+- **Space:** photos and videos take disk, and the backup as much again. Berlina's health page shows each drive's use.
+- **Behind a proxy with an upload limit** (Cloudflare's free plan: 100 MB a request), long videos from the phone
+  fail. On the same network, the app can use the machine's local address instead.
+
