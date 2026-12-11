@@ -130,7 +130,7 @@ sso:
 #     # the provider's key: <control_dir>/secrets/charlie/ai.key (never here)
 #     market:                           # the Market assistant: which catalog apps replace what they pay for
 #       leads_to: [consultant@example.com]   # install requests are emailed here (needs mail); always kept in Berlina
-#       support: { name: Plan de mantenimiento, eur_month: 40 }   # counted in savings estimates when set
+#       support: { name: Plan Oficina, eur_month: 49 }   # counted in savings estimates when set (site/pricing.yaml)
 
 # Music app passwords (optional): lets people make a password for Subsonic apps, through Navidrome's API.
 # music:

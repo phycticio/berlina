@@ -25,6 +25,37 @@ const SHORT = `${SITE}/install.sh`;
 const CONTACT = 'berlina@mody.cloud';
 
 const catalog = loadCatalog(root, YAML);
+// Who offers the installation and upkeep service (LSSI art. 10). Not in the repository: Cloudflare's build gets it from
+// build variables (BERLINA_LEGAL_NAME, BERLINA_LEGAL_TAX_ID, BERLINA_LEGAL_ADDRESS, BERLINA_LEGAL_UPDATED), a local
+// build from site/legal.yaml (git ignores it; same keys: name, tax_id, address, updated). Without it the site shows no
+// paid offer, and the production build (main on Cloudflare) refuses to go on.
+function loadLegal() {
+  const env = process.env;
+  let l = env.BERLINA_LEGAL_NAME
+    ? { name: env.BERLINA_LEGAL_NAME, tax_id: env.BERLINA_LEGAL_TAX_ID, address: env.BERLINA_LEGAL_ADDRESS, updated: env.BERLINA_LEGAL_UPDATED }
+    : existsSync(join(here, 'legal.yaml'))
+      ? YAML.parse(readFileSync(join(here, 'legal.yaml'), 'utf8'))
+      : null;
+  if (l) {
+    for (const k of ['name', 'tax_id', 'address', 'updated']) if (!l[k]) throw new Error(`legal details: ${k} is missing`);
+    l = { ...l, updated: String(l.updated), email: CONTACT, kind: { es: 'profesional autónoma', en: 'self-employed professional' } };
+  } else if (env.WORKERS_CI_BRANCH === 'main') {
+    throw new Error('the production site needs the legal details: set BERLINA_LEGAL_* in the Cloudflare build variables (site/README.md)');
+  }
+  return l;
+}
+const legal = loadLegal();
+// The consultancy's prices (site/pricing.yaml): shown, and counted by the calculator, only with the seller's details.
+function loadPricing() {
+  const p = YAML.parse(readFileSync(join(here, 'pricing.yaml'), 'utf8'));
+  for (const plan of p.plans) {
+    for (const k of ['id', 'name', 'for', 'install_eur', 'month_eur', 'vat', 'includes']) if (plan[k] == null) throw new Error(`pricing.yaml: ${plan.id ?? '?'}.${k} is missing`);
+    if (!['included', 'excluded'].includes(plan.vat)) throw new Error(`pricing.yaml: ${plan.id}.vat must be included or excluded`);
+  }
+  for (const k of ['hour_eur', 'urgent_visit_hour_eur', 'hardware']) if (p.extras?.[k] == null) throw new Error(`pricing.yaml: extras.${k} is missing`);
+  return p;
+}
+const pricing = legal ? loadPricing() : null;
 const version = JSON.parse(readFileSync(join(root, 'app', 'package.json'), 'utf8')).version;
 
 // ── helpers
@@ -39,8 +70,8 @@ function write(path, html) {
 
 const T = {
   es: {
-    home: '/', apps: '/apps/', savings: '/ahorro/', docs: '/docs/install-ubuntu/', other: '/en/', otherName: 'English',
-    nav: ['Apps', 'Ahorro', 'Documentación', 'Código'],
+    home: '/', apps: '/apps/', savings: '/ahorro/', legal: '/aviso-legal/', legalName: 'Aviso legal y privacidad', pricing: '/precios/', docs: '/docs/install-ubuntu/', other: '/en/', otherName: 'English',
+    nav: ['Apps', 'Ahorro', 'Precios', 'Documentación', 'Código'],
     tagline: 'Vuestro propio servidor, en casa o en la oficina',
     lead: 'Berlina reúne en una web vuestros archivos, un solo inicio de sesión para todas las apps y apps que sustituyen suscripciones que hoy pagáis. Funciona en un equipo vuestro, un mini PC con Ubuntu o un Mac, y vuestros datos no salen de él.',
     ctaInstall: 'Instalarlo', ctaSavings: 'Calcular el ahorro', ctaHelp: 'Que os lo instalemos',
@@ -64,6 +95,12 @@ const T = {
     savingsLead: 'Elegid lo que pagáis hoy. El cálculo usa los precios que cada proveedor publica en su web (con la fecha en que los comprobamos) y resta lo que cuesta tener Berlina: el equipo, repartido en cuatro años, y su luz. Es el mismo cálculo que hace el asistente Mercado de Charlie.',
     service: 'Servicio', plan: 'Plan', people: 'Personas', pay: 'Pagáis (€/mes, opcional)', add: 'Añadir otro', remove: 'Quitar',
     haveMachine: 'Ya tenemos el equipo', calc: 'Calcular',
+    savingsPlan: 'y, si lo elegís abajo, nuestro plan de mantenimiento', upkeep: 'Plan de mantenimiento', noPlan: 'Ninguno: lo mantenemos nosotros',
+    pricingTitle: 'Precios', pricingLead: 'Berlina es gratis y lo podéis instalar vosotros. Si preferís no ocuparos, lo instalamos en vuestro equipo y lo mantenemos al día.',
+    install: 'Instalación', from: 'desde', month: 'mes', year: 'año', orYear: 'o', vatIn: 'IVA incluido', vatOut: '+ IVA', withVat: 'con IVA', extraPerson: 'cada persona más', includes: 'Incluye',
+    extrasTitle: 'Fuera del plan', hour: 'Hora de trabajo', urgent: 'Visita urgente, por hora, más el desplazamiento',
+    leave: 'Si dejáis el plan, Berlina sigue funcionando: os quedáis con la documentación y el kit de recuperación.',
+    pricingSummary: (h, o) => `Plan Hogar ${h}; plan Oficina ${o}.`, seePricing: 'Ver precios',
     docsTitle: 'Documentación', docsNote: 'La documentación está en inglés por ahora.',
     footer: 'Berlina es software libre bajo la licencia GNU AGPL-3.0.', security: 'Seguridad', changes: 'Novedades', privacy: 'Esta web no usa cookies ni analítica, ni carga nada de otros sitios.',
     appPage: { fits: 'Para qué sirve', notFits: 'Lo que no hace', needs: 'Necesita', mem: 'de memoria', disk: 'de disco', internet: 'acceso desde internet', signIn: 'Inicio de sesión', mobile: 'En el móvil', licence: 'Licencia', upstream: 'Proyecto', country: 'Mantenido en', price: 'Precio', checked: 'Comprobado', source: 'fuente', gap: 'Lo que falta' },
@@ -71,8 +108,8 @@ const T = {
     version: 'Versión',
   },
   en: {
-    home: '/en/', apps: '/en/apps/', savings: '/en/savings/', docs: '/docs/install-ubuntu/', other: '/', otherName: 'Español',
-    nav: ['Apps', 'Savings', 'Docs', 'Code'],
+    home: '/en/', apps: '/en/apps/', savings: '/en/savings/', legal: '/en/legal/', legalName: 'Legal notice and privacy', pricing: '/en/pricing/', docs: '/docs/install-ubuntu/', other: '/', otherName: 'Español',
+    nav: ['Apps', 'Savings', 'Pricing', 'Docs', 'Code'],
     tagline: 'Your own server, at home or in the office',
     lead: 'Berlina brings together, on one web page, your files, one sign-in for every app and apps that replace subscriptions you pay for today. It runs on a machine of yours, a mini PC with Ubuntu or a Mac, and your data stays on it.',
     ctaInstall: 'Install it', ctaSavings: 'Work out the saving', ctaHelp: 'Have it installed',
@@ -96,6 +133,12 @@ const T = {
     savingsLead: 'Choose what you pay for today. The sums use the prices each vendor publishes on its website (with the day we checked them) and take off what Berlina costs to run: the machine, spread over four years, and its electricity. It is the same calculation Charlie’s Market assistant makes.',
     service: 'Service', plan: 'Plan', people: 'People', pay: 'You pay (€/month, optional)', add: 'Add another', remove: 'Remove',
     haveMachine: 'We already have the machine', calc: 'Calculate',
+    savingsPlan: 'and, if you choose it below, our upkeep plan', upkeep: 'Upkeep plan', noPlan: 'None: we look after it ourselves',
+    pricingTitle: 'Pricing', pricingLead: 'Berlina is free and you can install it yourselves. If you’d rather not, we install it on your machine and keep it up to date.',
+    install: 'Installation', from: 'from', month: 'month', year: 'year', orYear: 'or', vatIn: 'VAT included', vatOut: '+ VAT', withVat: 'with VAT', extraPerson: 'each extra person', includes: 'Includes',
+    extrasTitle: 'Outside the plan', hour: 'An hour of work', urgent: 'An urgent visit, per hour, plus travel',
+    leave: 'If you stop the plan, Berlina keeps working: you keep the documentation and the recovery kit.',
+    pricingSummary: (h, o) => `Home plan ${h}; Office plan ${o}.`, seePricing: 'See pricing',
     docsTitle: 'Documentation', docsNote: '',
     footer: 'Berlina is free software under the GNU AGPL-3.0 licence.', security: 'Security', changes: 'Changes', privacy: 'This site uses no cookies or analytics, and loads nothing from other sites.',
     appPage: { fits: 'Good for', notFits: 'What it doesn’t do', needs: 'Needs', mem: 'of memory', disk: 'of disk', internet: 'access from the internet', signIn: 'Sign-in', mobile: 'On the phone', licence: 'Licence', upstream: 'Project', country: 'Maintained in', price: 'Price', checked: 'Checked', source: 'source', gap: 'What is missing' },
@@ -108,8 +151,12 @@ const LOGO = '<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" heigh
 
 function page({ lang, path, title, description, body, other, scripts = '' }) {
   const t = T[lang];
-  const links = [t.apps, t.savings, t.docs, REPO];
-  const nav = t.nav.map((n, i) => `<a href="${links[i]}"${path === links[i] ? ' aria-current="page"' : ''}>${n}</a>`).join('');
+  const links = [t.apps, t.savings, t.pricing, t.docs, REPO];
+  const nav = t.nav
+    .map((n, i) => [n, links[i]])
+    .filter(([, l]) => pricing || l !== t.pricing)
+    .map(([n, l]) => `<a href="${l}"${path === l ? ' aria-current="page"' : ''}>${n}</a>`)
+    .join('');
   return `<!DOCTYPE html>
 <html lang="${lang}">
 <head>
@@ -135,7 +182,7 @@ ${other ? `<link rel="alternate" hreflang="${lang === 'es' ? 'en' : 'es'}" href=
 ${body}
 </main>
 <footer><div class="wrap">
-<p>${t.footer} <a href="${REPO}/blob/main/LICENSE">AGPL-3.0</a> · <a href="${REPO}/blob/main/SECURITY.md">${t.security}</a> · <a href="${REPO}/blob/main/CHANGELOG.md">${t.changes}</a> · ${t.version} ${esc(version)} · <a href="mailto:${CONTACT}">${CONTACT}</a></p>
+<p>${t.footer} <a href="${REPO}/blob/main/LICENSE">AGPL-3.0</a> · <a href="${REPO}/blob/main/SECURITY.md">${t.security}</a> · <a href="${REPO}/blob/main/CHANGELOG.md">${t.changes}</a> · ${t.version} ${esc(version)} · <a href="mailto:${CONTACT}">${CONTACT}</a> · <a href="${t.legal}">${t.legalName}</a></p>
 <p class="muted">${t.privacy}</p>
 </div></footer>
 ${scripts}
@@ -174,14 +221,55 @@ function installBlock(lang) {
 </div></section>`;
 }
 
+// ── prices
+const planOf = (id) => pricing.plans.find((p) => p.id === id);
+const vatText = (p, lang) => (p.vat === 'included' ? T[lang].vatIn : T[lang].vatOut);
+const money = (n, lang) => new Intl.NumberFormat(lang === 'es' ? 'es-ES' : 'en-GB', { style: 'currency', currency: 'EUR', minimumFractionDigits: Number.isInteger(n) ? 0 : 2 }).format(n);
+const monthText = (p, lang) => `${money(p.month_eur, lang)}/${T[lang].month} ${vatText(p, lang)}`;
+
+function pricingPage(lang) {
+  const t = T[lang];
+  const x = pricing.extras;
+  const withVat = (n) => Math.round(n * (1 + pricing.vat_rate) * 100) / 100;
+  const cards = pricing.plans
+    .map((p) => `<article class="card plan" id="${p.id}">
+<h2>${esc(p.name[lang])}</h2>
+<p class="muted">${esc(p.for[lang])}</p>
+<p class="big">${money(p.month_eur, lang)}<span class="small">/${t.month}</span></p>
+<p>${vatText(p, lang)}${p.year_eur ? ` · ${t.orYear} ${money(p.year_eur, lang)}/${t.year}` : ''}${p.extra_person_month_eur ? ` · ${t.extraPerson}: ${money(p.extra_person_month_eur, lang)}/${t.month}` : ''}</p>
+<p><strong>${t.install}:</strong> ${p.install_from ? `${t.from} ` : ''}${money(p.install_eur, lang)} ${vatText(p, lang)}</p>
+<h3>${t.includes}</h3>
+<ul>${p.includes[lang].map((i) => `<li>${esc(i)}</li>`).join('')}</ul>
+</article>`)
+    .join('\n');
+  const subject = encodeURIComponent(lang === 'es' ? 'Instalar Berlina' : 'Installing Berlina');
+  const body = `<section class="hero small"><div class="wrap"><h1>${t.pricingTitle}</h1><p class="lead">${t.pricingLead}</p></div></section>
+<div class="wrap page">
+<div class="grid two">${cards}</div>
+<h2>${t.extrasTitle}</h2>
+<ul>
+<li>${t.hour}: ${money(x.hour_eur, lang)} ${t.vatOut} (${money(withVat(x.hour_eur), lang)} ${t.withVat})</li>
+<li>${t.urgent}: ${money(x.urgent_visit_hour_eur, lang)} ${t.vatOut} (${money(withVat(x.urgent_visit_hour_eur), lang)} ${t.withVat})</li>
+<li>${esc(x.hardware[lang])}</li>
+</ul>
+<p>${t.leave}</p>
+<p><a class="button" href="mailto:${CONTACT}?subject=${subject}">${t.helpCta}: ${CONTACT}</a></p>
+<p class="muted small">${lang === 'es' ? 'Lo ofrece' : 'Offered by'} ${esc(legal.name)}, ${esc(legal.kind[lang])} · <a href="${t.legal}">${t.legalName}</a> · ${lang === 'es' ? 'Precios del' : 'Prices as of'} ${date(String(pricing.updated), lang)}</p>
+</div>`;
+  write(join(t.pricing, 'index.html'), page({ lang, path: t.pricing, other: T[lang === 'es' ? 'en' : 'es'].pricing, title: `${t.pricingTitle} · Berlina`, description: t.pricingLead, body }));
+}
+
 function helpBlock(lang) {
   const t = T[lang];
+  if (!legal) return '';
   const subject = encodeURIComponent(lang === 'es' ? 'Instalar Berlina' : 'Installing Berlina');
   return `<section class="band alt" id="help"><div class="wrap">
 <h2>${t.helpTitle}</h2>
 <p>${t.helpLead}</p>
 <p><a class="button" href="mailto:${CONTACT}?subject=${subject}">${t.helpCta}: ${CONTACT}</a></p>
 <p class="muted">${t.helpNote}</p>
+${pricing ? `<p>${t.pricingSummary(monthText(planOf('home'), lang), monthText(planOf('office'), lang))} <a href="${t.pricing}">${t.seePricing}</a></p>` : ''}
+<p class="muted small">${lang === 'es' ? 'Lo ofrece' : 'Offered by'} ${esc(legal.name)}, ${esc(legal.kind[lang])} · <a href="${t.legal}">${t.legalName}</a></p>
 </div></section>`;
 }
 
@@ -192,7 +280,7 @@ function home(lang) {
   const body = `<section class="hero"><div class="wrap">
 <h1>${t.tagline}</h1>
 <p class="lead">${t.lead}</p>
-<p class="actions"><a class="button" href="#install">${t.ctaInstall}</a> <a class="button ghost" href="${t.savings}">${t.ctaSavings}</a> <a class="button ghost" href="#help">${t.ctaHelp}</a></p>
+<p class="actions"><a class="button" href="#install">${t.ctaInstall}</a> <a class="button ghost" href="${t.savings}">${t.ctaSavings}</a> ${legal ? `<a class="button ghost" href="#help">${t.ctaHelp}</a>` : ''}</p>
 <p class="muted">${t.free}</p>
 </div></section>
 <section><div class="wrap grid four">
@@ -250,12 +338,17 @@ function savingsPage(lang) {
   const o = catalog.offer;
   // An example the page shows before anyone touches it, worked out at build time (and again in the browser).
   const example = estimateSavings(catalog, [{ service: 'Dropbox', plan: 'Standard', seats: 5 }], { lang });
-  const body = `<section class="hero small"><div class="wrap"><h1>${t.savingsTitle}</h1><p class="lead">${t.savingsLead}</p></div></section>
+  const lead = pricing ? t.savingsLead.replace(/(y su luz|and its electricity)\./, `$1, ${t.savingsPlan}.`) : t.savingsLead;
+  const planSelect = pricing
+    ? `<p><label>${t.upkeep} <select id="upkeep"><option value="">${t.noPlan}</option>${pricing.plans.map((p) => `<option value="${p.id}">${esc(p.name[lang])}: ${monthText(p, lang)}${p.extra_person_month_eur ? ` (${t.extraPerson} ${lang === 'es' ? 'desde la' : 'from the'} ${p.people_included + 1}${lang === 'es' ? 'ª' : 'th'}: ${money(p.extra_person_month_eur, lang)})` : ''}</option>`).join('')}</select></label> <a class="small" href="${t.pricing}">${t.seePricing}</a></p>`
+    : '';
+  const body = `<section class="hero small"><div class="wrap"><h1>${t.savingsTitle}</h1><p class="lead">${lead}</p></div></section>
 <div class="wrap page">
 <form id="calc" class="calc" data-lang="${lang}" autocomplete="off">
 <div id="rows"></div>
 <p><button type="button" id="add" class="button ghost">${t.add}</button></p>
 <p><label><input type="checkbox" id="have"> ${t.haveMachine}</label></p>
+${planSelect}
 </form>
 <div id="result" aria-live="polite">
 <noscript><p>${lang === 'es' ? 'La calculadora necesita JavaScript. Ejemplo' : 'The calculator needs JavaScript. An example'}: Dropbox Standard, 5 ${lang === 'es' ? 'personas' : 'people'}: ${eur(example.subscriptions_eur_year, lang)}/${lang === 'es' ? 'año' : 'year'}; Berlina ${eur(example.berlina_eur_year, lang)}/${lang === 'es' ? 'año' : 'year'}.</p></noscript>
@@ -264,7 +357,7 @@ function savingsPage(lang) {
 </div>
 ${helpBlock(lang)}`;
   const scripts = `<script type="module" src="/assets/calculator.js"></script>`;
-  write(join(t.savings, 'index.html'), page({ lang, path: t.savings, other: T[lang === 'es' ? 'en' : 'es'].savings, title: `${t.savingsTitle} · Berlina`, description: t.savingsLead, body, scripts }));
+  write(join(t.savings, 'index.html'), page({ lang, path: t.savings, other: T[lang === 'es' ? 'en' : 'es'].savings, title: `${t.savingsTitle} · Berlina`, description: lead, body, scripts }));
 }
 
 // ── docs: docs/*.md, links between them made site links, links to the repository made GitHub links
@@ -298,6 +391,47 @@ function docsPages() {
   }
 }
 
+// ── legal notice and privacy (LSSI art. 10; GDPR art. 13): who offers the service, and what happens to an email
+function legalPage(lang) {
+  const t = T[lang];
+  const es = lang === 'es';
+  const L = legal ?? { name: 'Berlina', email: CONTACT, updated: '2026-12-11', kind: { es: '', en: '' } };
+  const body = es
+    ? `<section class="hero small"><div class="wrap"><h1>Aviso legal y privacidad</h1></div></section>
+<div class="wrap page prose">
+${legal ? `<h2>Quién ofrece el servicio</h2>
+<dl class="facts">
+<dt>Titular</dt><dd>${esc(L.name)}, ${esc(L.kind.es)}</dd>
+<dt>NIF</dt><dd>${esc(L.tax_id)}</dd>
+<dt>Domicilio</dt><dd>${esc(L.address)}</dd>
+<dt>Email</dt><dd><a href="mailto:${esc(L.email)}">${esc(L.email)}</a></dd>
+</dl>
+<p>Esta web presenta Berlina y el servicio de instalación y mantenimiento que ofrece ${esc(L.name)}. Berlina es software libre bajo la licencia <a href="${REPO}/blob/main/LICENSE">GNU AGPL-3.0</a>: se puede descargar, usar y modificar gratis; lo que se contrata es el trabajo de instalarlo, migrar los datos y mantenerlo. Los precios de otros servicios que aparecen en la web son los que cada proveedor publica, con la fecha en que se comprobaron; las marcas citadas son de sus dueños.</p>` : ''}
+<h2>Privacidad</h2>
+<p>Esta web no usa cookies, ni analítica, ni carga nada de otros sitios. La calculadora de ahorro funciona en vuestro navegador: lo que escribís en ella no se envía a ningún sitio.</p>
+<p>Si nos escribís a <a href="mailto:${esc(L.email)}">${esc(L.email)}</a>, la responsable de esos datos es ${esc(L.name)} (datos de arriba). Los usamos solo para contestaros y, si lo pedís, preparar un presupuesto o prestar el servicio (base legal: vuestra petición y, en su caso, el contrato). No se ceden a nadie salvo obligación legal. Se guardan mientras dure la conversación o el servicio y, después, el tiempo que exijan las obligaciones fiscales. Podéis pedir acceso, rectificación, supresión, oposición, limitación o portabilidad escribiendo a ese mismo email, y reclamar ante la <a href="https://www.aepd.es">Agencia Española de Protección de Datos</a>.</p>
+<p>La web la sirve Cloudflare, que como cualquier servidor web recibe la dirección IP de quien la visita para entregar las páginas.</p>
+<p class="muted small">Actualizado el ${date(String(L.updated), 'es')}.</p>
+</div>`
+    : `<section class="hero small"><div class="wrap"><h1>Legal notice and privacy</h1></div></section>
+<div class="wrap page prose">
+${legal ? `<h2>Who offers the service</h2>
+<dl class="facts">
+<dt>Provider</dt><dd>${esc(L.name)}, ${esc(L.kind.en)}</dd>
+<dt>Tax ID (NIF)</dt><dd>${esc(L.tax_id)}</dd>
+<dt>Address</dt><dd>${esc(L.address)}</dd>
+<dt>Email</dt><dd><a href="mailto:${esc(L.email)}">${esc(L.email)}</a></dd>
+</dl>
+<p>This site presents Berlina and the installation and upkeep service offered by ${esc(L.name)}. Berlina is free software under the <a href="${REPO}/blob/main/LICENSE">GNU AGPL-3.0</a> licence: anyone may download, use and change it free of charge; what is paid for is the work of installing it, moving the data over and keeping it up to date. Other services' prices on this site are as each vendor publishes them, with the day they were checked; the brands named belong to their owners.</p>` : ''}
+<h2>Privacy</h2>
+<p>This site uses no cookies or analytics and loads nothing from other sites. The savings calculator runs in your browser: what you type in it is sent nowhere.</p>
+<p>If you write to <a href="mailto:${esc(L.email)}">${esc(L.email)}</a>, the controller of that data is ${esc(L.name)} (details above). It is used only to answer you and, if you ask, to prepare a quote or provide the service (legal basis: your request and, where it applies, the contract). It is not passed on to anyone unless the law requires it. It is kept while the conversation or the service lasts and then for as long as tax obligations require. You can ask for access, correction, deletion, objection, restriction or portability at the same address, and complain to Spain's <a href="https://www.aepd.es">data protection agency (AEPD)</a>.</p>
+<p>The site is served by Cloudflare, which, like any web server, receives visitors' IP addresses to deliver the pages.</p>
+<p class="muted small">Updated ${date(String(L.updated), 'en')}.</p>
+</div>`;
+  write(join(t.legal, 'index.html'), page({ lang, path: t.legal, other: T[es ? 'en' : 'es'].legal, title: `${t.legalName} · Berlina`, description: t.legalName, body }));
+}
+
 // ── build
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
@@ -305,6 +439,8 @@ for (const lang of ['es', 'en']) {
   home(lang);
   appsPage(lang);
   savingsPage(lang);
+  legalPage(lang);
+  if (pricing) pricingPage(lang);
 }
 docsPages();
 cpSync(join(here, 'assets'), join(out, 'assets'), { recursive: true });
@@ -324,12 +460,14 @@ writeFileSync(
     apps: catalog.apps.map((a) => ({ id: a.id, name: a.name, status: a.status, replaces: a.replaces })),
     offer: catalog.offer,
     services: services(catalog),
+    // The upkeep plans the calculator offers (none without the seller's details).
+    pricing: pricing ? pricing.plans.map(({ id, name, month_eur, vat, people_included, extra_person_month_eur }) => ({ id, name, month_eur, vat, people_included, extra_person_month_eur })) : [],
   }),
 );
 // The install command's short address; Cloudflare Pages reads _redirects, other hosts ignore it.
 writeFileSync(join(out, '_redirects'), `/install.sh ${INSTALL} 302\n`);
 writeFileSync(join(out, 'robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${SITE}/sitemap.xml\n`);
-const urls = ['/', '/en/', T.es.apps, T.en.apps, T.es.savings, T.en.savings, ...DOCS.map(([d]) => `/docs/${d}/`)];
+const urls = ['/', '/en/', T.es.apps, T.en.apps, T.es.savings, T.en.savings, ...(pricing ? [T.es.pricing, T.en.pricing] : []), T.es.legal, T.en.legal, ...DOCS.map(([d]) => `/docs/${d}/`)];
 writeFileSync(join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `<url><loc>${SITE}${u}</loc></url>`).join('\n')}\n</urlset>\n`);
 write('404.html', page({ lang: 'es', path: '/404.html', title: 'No encontrado · Berlina', description: 'Página no encontrada', body: `<section class="hero small"><div class="wrap"><h1>No está aquí · Not found</h1><p><a href="/">Inicio</a> · <a href="/en/">Home</a></p></div></section>` }));
 if (!existsSync(join(out, 'assets', 'calculator.js'))) throw new Error('site/assets/calculator.js is missing');

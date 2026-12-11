@@ -1,7 +1,9 @@
 # Berlina's website
 
-Generated from the repository: `catalog/` (apps, prices, the reference machine), `docs/` (the guides) and
-`app/package.json` (the version). Nothing on the site is written by hand twice.
+Generated from the repository: `catalog/` (apps, prices, the reference machine), `docs/` (the guides),
+`app/package.json` (the version) and `site/pricing.yaml` (the consultancy's installation and upkeep prices, on
+`/precios/` and in the calculator; only shown with the legal details below). Nothing on the site is written by hand
+twice.
 
 ```sh
 cd site && npm ci && node build.mjs    # → site/dist
@@ -30,6 +32,12 @@ and answers missing pages with `site/dist/404.html`.
    | Deploy command | `npx wrangler deploy` |
    | Root directory | *(empty: the build reads `catalog/` and `docs/` from the repository's root)* |
    | Build variable | `NODE_VERSION` = `24` |
+
+   **Legal details** (build variables too, so they are on the site but not in the repository): `BERLINA_LEGAL_NAME`,
+   `BERLINA_LEGAL_TAX_ID`, `BERLINA_LEGAL_ADDRESS`, `BERLINA_LEGAL_UPDATED` (YYYY-MM-DD) — who offers the installation and
+   upkeep service, for the legal notice Spain's LSSI requires. Without them the production build fails on purpose (a
+   pull request's preview builds without the paid offer). Locally, the same keys in `site/legal.yaml` (`name`,
+   `tax_id`, `address`, `updated`), which git ignores.
 
    *Deploy*. The first build takes about a minute; open the `*.workers.dev` address Cloudflare shows to check it.
 3. **Build only when the site changes** (optional): project → *Settings* → *Build* → *Build watch paths*: include

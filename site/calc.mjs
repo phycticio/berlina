@@ -2,12 +2,13 @@
 // (app/server/catalog.ts), so the site and Charlie never disagree. site/test.mjs checks the two against each other.
 // Runs in the browser (site/assets/calculator.js) and in Node (the build and the test). No dependencies.
 //
-//   estimateSavings(catalog, subs, { hardware, lang })
+//   estimateSavings(catalog, subs, { hardware, lang, support })
 //     catalog  { apps, offer } as scripts/catalog.mjs loads it
 //     subs     [{ service, plan?, seats?, eur_month? }]
 //   Returns the same shape as the app's estimate_savings (subscriptions, replaced_by_planned_apps, not_estimated,
 //   subscriptions_eur_year, berlina_costs, berlina_eur_year, saving_eur_year, assumptions).
-//   The upkeep plan isn't counted: its price is each install's (modules.charlie.market.support), not the site's.
+//     support  { name, eur_month } the upkeep plan picked on the site (site/pricing.yaml), counted as the Market
+//              assistant counts an install's modules.charlie.market.support; none: not counted
 
 export const norm = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 export const round = (n) => Math.round(n * 100) / 100;
@@ -118,6 +119,7 @@ export function estimateSavings(c, subs, opts = {}) {
   const withHardware = opts.hardware !== false;
   const hardwareYear = withHardware ? toEur(o.hardware, c) / o.hardware.years : 0;
   const powerYear = (o.hardware.watts * 24 * 365 * o.electricity.eur_kwh) / 1000;
+  const supportYear = opts.support ? opts.support.eur_month * 12 : null;
   const costs = {
     hardware: withHardware
       ? { eur_year: round(hardwareYear), basis: `${o.hardware.name}: ${priceText(o.hardware, lang)}, ${es ? `repartido en ${o.hardware.years} años` : `spread over ${o.hardware.years} years`}`, source: o.hardware.source, checked: o.hardware.checked }
@@ -128,13 +130,13 @@ export function estimateSavings(c, subs, opts = {}) {
       source: o.electricity.source,
       checked: o.electricity.checked,
     },
-    support: null,
+    support: supportYear == null ? null : { eur_year: round(supportYear), basis: `${opts.support.name}: ${opts.support.eur_month} €/${es ? 'mes' : 'month'}` },
   };
-  const costYear = hardwareYear + powerYear;
+  const costYear = hardwareYear + powerYear + (supportYear ?? 0);
   for (const l of counted) {
     if (l.coverage === 'partial' && l.gap) assumptions.push(`${l.replaced_by} ${es ? 'sustituye solo en parte' : 'only partly replaces'} ${l.service} ${l.plan}: ${l.gap}`);
   }
-  assumptions.push(es ? 'sin el plan de mantenimiento: si lo contratáis, restad su precio' : "without the upkeep plan: if you take it, subtract its price");
+  if (supportYear == null) assumptions.push(es ? 'sin el plan de mantenimiento: si lo contratáis, restad su precio' : "without the upkeep plan: if you take it, subtract its price");
   if (counted.some((l) => l.vat !== o.hardware.vat)) {
     assumptions.push(es ? 'los precios van como los publica cada proveedor: unos con IVA y otros sin él (ver cada línea)' : 'prices are as each vendor publishes them: some with VAT, some without (see each line)');
   }

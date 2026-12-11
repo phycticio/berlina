@@ -379,7 +379,7 @@ modules_yaml() { # the modules section of berlina.yaml, from the answers
       echo "    market:"
       if [ -n "${MARKET_LEADS_TO:-}" ]; then echo "      leads_to: [$(yaml_str "$MARKET_LEADS_TO")]"; fi
       if [ -n "${MARKET_SUPPORT_EUR:-}" ]; then
-        [[ $MARKET_SUPPORT_EUR =~ ^[0-9]+([.][0-9]{1,2})?$ ]] || die "$(t 'MARKET_SUPPORT_EUR debe ser un precio en euros, p. ej. 40' 'MARKET_SUPPORT_EUR must be a price in euros, e.g. 40')"
+        [[ $MARKET_SUPPORT_EUR =~ ^[0-9]+([.][0-9]{1,2})?$ ]] || die "$(t 'MARKET_SUPPORT_EUR debe ser un precio en euros, p. ej. 49' 'MARKET_SUPPORT_EUR must be a price in euros, e.g. 49')"
         echo "      support: { eur_month: $MARKET_SUPPORT_EUR }"
       fi
     fi
