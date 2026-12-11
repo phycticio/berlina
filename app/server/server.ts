@@ -2,6 +2,7 @@ import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import Fastify, { LogController, type FastifyReply, type FastifyRequest } from 'fastify';
 import { registerApi } from './api.ts';
+import { registerMarket } from './market.ts';
 import { registerAuth } from './auth.ts';
 import { config } from './config.ts';
 import { db } from './db.ts';
@@ -58,6 +59,7 @@ export async function buildServer() {
   registerAuth(app);
   registerApi(app);
   registerPublicShares(app); // share links: no account, so outside /api's session check
+  registerMarket(app); // Charlie's market agent (MCP, its own token) and the requests it sent
 
   await app.register(fastifyStatic, {
     root: config.webRoot,

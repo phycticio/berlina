@@ -1,0 +1,115 @@
+# Firefly III in Berlina's catalog (scripts/catalog.mjs describes the fields; scripts/catalog-check.mjs checks them).
+# Every price: the vendor's page it was read from and the day it was checked.
+id: firefly-iii
+name: Firefly III
+category:
+  es: Finanzas de casa
+  en: Household finances
+status: planned
+module: money
+description:
+  es: "Las cuentas de casa o de un pequeño negocio: gastos, ingresos, presupuestos y categorías, con informes."
+  en: "The accounts of a household or a small business: spending, income, budgets and categories, with reports."
+keywords:
+  - presupuesto
+  - gastos
+  - finanzas
+  - cuentas
+  - ahorro
+  - banco
+  - dinero
+  - budget
+  - spending
+  - finances
+  - money
+  - accounts
+  - ynab
+replaces:
+  - service: YNAB
+    plan: YNAB
+    aliases:
+      - You Need A Budget
+    per: account
+    price: 14.99
+    currency: USD
+    period: month
+    billing: monthly
+    vat: excluded
+    source: https://www.ynab.com/pricing
+    coverage: partial
+    gap:
+      es: YNAB se conecta solo con los bancos; en Firefly III se importan los extractos
+      en: YNAB connects to banks on its own; Firefly III imports statements
+    checked: 2026-12-10
+  - service: YNAB
+    plan: YNAB
+    aliases:
+      - You Need A Budget
+    per: account
+    price: 9.08
+    currency: USD
+    period: month
+    billing: annual
+    vat: excluded
+    source: https://www.ynab.com/pricing
+    coverage: partial
+    gap:
+      es: YNAB se conecta solo con los bancos; en Firefly III se importan los extractos
+      en: YNAB connects to banks on its own; Firefly III imports statements
+    checked: 2026-12-10
+  - service: Monarch Money
+    plan: Core
+    aliases:
+      - Monarch
+    per: account
+    price: 14.99
+    currency: USD
+    period: month
+    billing: monthly
+    vat: unknown
+    source: https://www.monarch.com/pricing
+    coverage: partial
+    gap:
+      es: Monarch se conecta solo con los bancos; en Firefly III se importan los extractos
+      en: Monarch connects to banks on its own; Firefly III imports statements
+    checked: 2026-12-10
+  - service: Monarch Money
+    plan: Core
+    aliases:
+      - Monarch
+    per: account
+    price: 99.99
+    currency: USD
+    period: year
+    billing: annual
+    vat: unknown
+    source: https://www.monarch.com/pricing
+    coverage: partial
+    gap:
+      es: Monarch se conecta solo con los bancos; en Firefly III se importan los extractos
+      en: Monarch connects to banks on its own; Firefly III imports statements
+    checked: 2026-12-10
+fits:
+  es:
+    - Quien lleva un presupuesto y quiere sus datos en casa
+    - Varias cuentas, monedas y categorías
+  en:
+    - Anyone keeping a budget who wants their data at home
+    - Several accounts, currencies and categories
+does_not_fit:
+  es:
+    - No es un programa de contabilidad ni de facturación para empresas
+    - Pide más trabajo a mano que las apps que se conectan solas al banco
+  en:
+    - It is not accounting or invoicing software for businesses
+    - It takes more manual work than apps that connect to the bank on their own
+needs:
+  ram_mb: 512
+  disk_gb: 2
+sign_in: header
+mobile:
+  es: "Sin app oficial: la web funciona en el móvil y hay apps de terceros"
+  en: "No official app: the website works on the phone and there are third-party apps"
+licence: AGPL-3.0
+upstream: https://github.com/firefly-iii/firefly-iii
+maintainer_country: Países Bajos

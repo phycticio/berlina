@@ -1,0 +1,108 @@
+# Ghostfolio in Berlina's catalog (scripts/catalog.mjs describes the fields; scripts/catalog-check.mjs checks them).
+# Every price: the vendor's page it was read from and the day it was checked.
+id: ghostfolio
+name: Ghostfolio
+category:
+  es: Inversiones
+  en: Investments
+status: planned
+module: money
+description:
+  es: Todas vuestras inversiones en un sitio (acciones, fondos, ETF, cripto), con su evolución y rentabilidad.
+  en: All your investments in one place (shares, funds, ETFs, crypto), with how they do over time.
+keywords:
+  - inversiones
+  - cartera
+  - acciones
+  - fondos
+  - etf
+  - bolsa
+  - cripto
+  - rentabilidad
+  - investments
+  - portfolio
+  - stocks
+  - funds
+  - crypto
+replaces:
+  - service: Sharesight
+    plan: Starter
+    aliases: []
+    per: account
+    price: 7
+    currency: USD
+    period: month
+    billing: annual
+    vat: excluded
+    source: https://www.sharesight.com/pricing/
+    coverage: partial
+    gap:
+      es: Sharesight prepara informes fiscales de algunos países; Ghostfolio no
+      en: Sharesight prepares tax reports for some countries; Ghostfolio doesn't
+    checked: 2026-12-10
+  - service: Sharesight
+    plan: Starter
+    aliases: []
+    per: account
+    price: 9.33
+    currency: USD
+    period: month
+    billing: monthly
+    vat: excluded
+    source: https://www.sharesight.com/pricing/
+    coverage: partial
+    gap:
+      es: Sharesight prepara informes fiscales de algunos países; Ghostfolio no
+      en: Sharesight prepares tax reports for some countries; Ghostfolio doesn't
+    checked: 2026-12-10
+  - service: getquin
+    plan: Premium
+    aliases: []
+    per: user
+    price: 89.99
+    currency: EUR
+    period: year
+    billing: annual
+    vat: excluded
+    source: https://www.getquin.com/pricing/
+    coverage: partial
+    gap:
+      es: getquin se conecta con los brókers y tiene comunidad; en Ghostfolio las operaciones se importan o se apuntan
+      en: getquin connects to brokers and has a community; in Ghostfolio trades are imported or entered
+    checked: 2026-12-10
+  - service: Kubera
+    plan: Essentials
+    aliases: []
+    per: account
+    users: 2
+    price: 250
+    currency: USD
+    period: year
+    billing: annual
+    vat: unknown
+    source: https://www.kubera.com/
+    coverage: partial
+    gap:
+      es: Kubera se conecta con bancos y brókers y sigue también inmuebles y otros bienes; Ghostfolio se centra en inversiones
+      en: Kubera connects to banks and brokers and also tracks property and other assets; Ghostfolio focuses on investments
+    checked: 2026-12-10
+fits:
+  es:
+    - Quien invierte en varios brókers y quiere verlo todo junto sin dar sus datos a terceros
+  en:
+    - Anyone investing through several brokers who wants it all together without handing their data to others
+does_not_fit:
+  es:
+    - No hace la declaración de la renta ni asesora qué comprar
+  en:
+    - It doesn't do tax returns or advise what to buy
+needs:
+  ram_mb: 768
+  disk_gb: 2
+sign_in: own
+mobile:
+  es: "Sin app: la web se instala en el móvil como app"
+  en: "No app: the website installs on the phone as an app"
+licence: AGPL-3.0
+upstream: https://github.com/ghostfolio/ghostfolio
+maintainer_country: Suiza

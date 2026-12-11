@@ -9,6 +9,9 @@
 //         provider: mistral             # openai, anthropic, mistral, openai-compatible, ollama or none
 //         models: [mistral-medium-latest]   # the first is the starter assistants' model
 //         url: https://…/v1             # openai-compatible and ollama only
+//       market:                         # the market agent (on whenever there is a provider)
+//         leads_to: [consultant@example.com]   # who gets install requests (needs mail); without it they stay in Berlina
+//         support: { name: Plan de mantenimiento, eur_month: 40 }   # the upkeep plan, counted in savings estimates
 //
 // The provider's key is <control_dir>/secrets/charlie/ai.key (the installer writes it; never in berlina.yaml).
 // Who may sign in: admins (with a second factor), family and the "charlie" group (Authelia's "charlie" policy).
@@ -50,7 +53,24 @@ export function configure(s, ctx) {
   let url = p.url ?? null;
   if (p.needsUrl) url = c.origin(ai.url, 'modules.charlie.ai.url', { http: true, path: true });
   else if (ai.url != null) c.fail(`modules.charlie.ai.url is only for openai-compatible and ollama`);
-  return { host: c.host(ch.host ?? `chat.${ctx.signIn[0].domain}`, 'modules.charlie.host'), language, provider: ai.provider, models, url };
+  const mk = ch.market == null ? {} : c.object(ch.market, 'modules.charlie.market');
+  const leadsTo = c.list(mk.leads_to ?? [], 'modules.charlie.market.leads_to').map((e, i) => c.email(e, `modules.charlie.market.leads_to[${i}]`));
+  if (leadsTo.length && !ctx.mail) c.fail('modules.charlie.market.leads_to needs mail in berlina.yaml (requests are emailed through it)');
+  let support = null;
+  if (mk.support != null) {
+    const sp = c.object(mk.support, 'modules.charlie.market.support');
+    const eur = sp.eur_month;
+    if (typeof eur !== 'number' || !Number.isFinite(eur) || eur < 0 || eur > 100000) c.fail('modules.charlie.market.support.eur_month must be a price in euros');
+    support = { name: c.str(sp.name ?? (language === 'es' ? 'Plan de mantenimiento' : 'Upkeep plan'), 'modules.charlie.market.support.name', 80), eur_month: eur };
+  }
+  return {
+    host: c.host(ch.host ?? `chat.${ctx.signIn[0].domain}`, 'modules.charlie.host'),
+    language,
+    provider: ai.provider,
+    models,
+    url,
+    market: ai.provider === 'none' ? null : { leadsTo, support },
+  };
 }
 
 const TEXT = {
@@ -64,6 +84,15 @@ const TEXT = {
     docs:
       'Trabajas sobre los documentos que la persona adjunta en la conversación. Cita la parte del documento en la que te basas. ' +
       'Si la respuesta no está en los documentos, dilo claramente.',
+    market: ['Mercado', 'Qué apps pueden sustituir lo que pagáis hoy, y cuánto ahorraríais'],
+    marketRules: [
+      'Ayudas a decidir qué apps de Berlina pueden sustituir servicios que se pagan hoy. Usa siempre las herramientas del catálogo de Berlina (search_apps, compare, get_app, estimate_savings).',
+      'Recomienda solo apps que devuelvan esas herramientas. Nunca propongas otras apps ni servicios, aunque los conozcas. Si nada del catálogo encaja, dilo claramente y no sugieras alternativas.',
+      'Precios, ahorros, fechas y fuentes: solo los que devuelven las herramientas, tal como vienen; di de qué fecha es cada precio. No hagas tus propias cuentas: usa estimate_savings. Si ya sabes el servicio y cuántas personas lo usan, llama a estimate_savings sin preguntar; si falta el plan o cuántas personas, pregúntalo. En replaces están los servicios de pago que la app sustituye, con su precio: no son alternativas ni apps de Berlina.',
+      'Una app con status planned todavía no se puede instalar: preséntala como "próximamente". Si installed_here es true, ya la tienen.',
+      'Explica también lo que la app no hace (does_not_fit y gap), qué equipo necesita y qué cambia para quien la usa.',
+      'Si quieren instalar algo: resume lo que se enviará al consultor (las apps, una nota con lo que quieren, su nombre y email) y pregunta si quieren enviarlo. Solo si dicen que sí, llama a request_install con consent true, y muéstrales lo enviado.',
+    ].join(' '),
   },
   en: {
     button: 'Sign in with Berlina',
@@ -75,6 +104,15 @@ const TEXT = {
     docs:
       'You work on the documents the person attaches to the conversation. Quote the part of the document you rely on. ' +
       "If the answer isn't in the documents, say so plainly.",
+    market: ['Market', 'Which apps can replace what you pay for today, and what you would save'],
+    marketRules: [
+      "You help decide which of Berlina's apps can replace services people pay for today. Always use the tools of Berlina's catalog (search_apps, compare, get_app, estimate_savings).",
+      'Recommend only apps those tools return. Never suggest other apps or services, even ones you know. If nothing in the catalog fits, say so plainly and suggest no alternatives.',
+      "Prices, savings, dates and sources: only the ones the tools return, as they come; say when each price was checked. Don't do your own sums: use estimate_savings. If you already know the service and how many people use it, call estimate_savings without asking; if the plan or how many people is missing, ask. The replaces list holds the paid services the app replaces, with their prices: they are not alternatives or Berlina apps.",
+      "An app whose status is planned can't be installed yet: present it as coming. If installed_here is true, they already have it.",
+      "Also explain what the app doesn't do (does_not_fit and gap), what machine it needs and what changes for the people using it.",
+      'If they want something installed: sum up what will be sent to the consultant (the apps, a note with what they want, their name and email) and ask whether to send it. Only if they say yes, call request_install with consent true, and show them what was sent.',
+    ].join(' '),
   },
 };
 
@@ -194,8 +232,31 @@ export function render(ch, ctx) {
     ],
     launcher: { id: 'charlie', name: 'Charlie', url, description: meta.description[ctx.lang], groups: ['admins', 'family', 'charlie'], sso: true },
     env: { CHARLIE_AI_KEY_VAR: p.keyVar ?? '', CHARLIE_URL: url },
-    files: { 'modules/charlie/generated/librechat.yaml': librechatYaml(ch, ctx) },
+    files: {
+      'modules/charlie/generated/librechat.yaml': librechatYaml(ch, ctx),
+      ...(ch.market ? { 'modules/charlie/generated/market/catalog.json': marketCatalog(ch, ctx) } : {}),
+    },
+    // The market's catalog is served by Berlina's app (app/server/market.ts), to Charlie only (the token).
+    ...(ch.market
+      ? {
+          app: {
+            environment: { BERLINA_MARKET_FILE: '/market/catalog.json', BERLINA_MARKET_TOKEN_FILE: '/run/secrets/market.token' },
+            volumes: ['./modules/charlie/generated/market:/market:ro', `${ctx.secrets}/app/market.token:/run/secrets/market.token:ro`],
+          },
+        }
+      : {}),
   };
+}
+
+// What app/server/catalog.ts reads: the catalog in this install's language, which apps run here, the market's settings.
+function marketCatalog(ch, ctx) {
+  return JSON.stringify({
+    language: ch.language,
+    site: ctx.siteUrl,
+    apps: ctx.catalog.apps,
+    offer: ctx.catalog.offer,
+    market: { leads_to: ch.market.leadsTo, support: ch.market.support },
+  });
 }
 
 function librechatYaml(ch, ctx) {
@@ -229,8 +290,31 @@ function librechatYaml(ch, ctx) {
       list: [
         { name: 'assistant', label: T.assistant[0], description: T.assistant[1], default: true, preset: preset(T.rules) },
         { name: 'documents', label: T.documents[0], description: T.documents[1], preset: preset(`${T.docs} ${T.rules}`) },
+        ...(ch.market ? [{ name: 'market', label: T.market[0], description: T.market[1], preset: preset(`${T.marketRules} ${T.rules}`), mcpServers: ['catalog'] }] : []),
       ],
     };
+  }
+  if (ch.market) {
+    // Berlina's catalog (app/server/market.ts): through Caddy by Berlina's own name, with the token, saying who asks.
+    const site = new URL(ctx.siteUrl);
+    config.mcpServers = {
+      catalog: {
+        type: 'streamable-http',
+        url: `${ctx.siteUrl}/mcp/catalog`,
+        headers: {
+          Authorization: 'Bearer ${BERLINA_MARKET_TOKEN}',
+          'X-Berlina-User-Email': '{{LIBRECHAT_USER_EMAIL}}',
+          'X-Berlina-User-Name': '{{LIBRECHAT_USER_NAME}}',
+        },
+        title: ch.language === 'es' ? 'Catálogo de Berlina' : 'Berlina catalog',
+        description: T.market[1],
+        timeout: 30000,
+        chatMenu: false, // only the Market assistant uses it
+        serverInstructions: true,
+      },
+    };
+    // Only Berlina's own address (its name resolves to Caddy on Charlie's network, a private address).
+    config.mcpSettings = { allowedDomains: [site.hostname] };
   }
   return `# Generated by scripts/config.mjs from berlina.yaml (modules.charlie). Don't edit: change berlina.yaml and run\n# sudo berlina install again.\n${ctx.yaml(config)}`;
 }

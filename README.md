@@ -44,6 +44,13 @@ Installs made with the installer can add apps that sign in through Berlina: in t
 - **Charlie** (`chat.<domain>`, LibreChat 0.8.9 and MongoDB 8.0): "Sign in with Berlina" only (admins with a second factor, `family` and `charlie` with a password); the AI provider chosen in the wizard (Mistral, OpenAI, Anthropic, any OpenAI-compatible API, Ollama, or none), its key only in `<control_dir>/secrets/charlie/ai.key`; two starter assistants. Its database goes in backups as a dump.
 - Adding or removing an app restarts the sign-in service, which signs people out of the apps behind Berlina's login (not out of Berlina). Details: PLAN-product.md → Phase 5 as built.
 
+## Catalog and market (phase 6, 2026-12-10)
+
+`catalog/apps/<id>.yaml` is one file per app Berlina installs or will install: what it is, what it is good for and what it doesn't do, what it needs, and which paid services it replaces, each price with the vendor's page and the day it was checked (`catalog/offer.yaml`: the machine, its electricity and the dollar rate). `node scripts/catalog-check.mjs` checks every field and fails when a price is more than six months old (CI runs it on every pull request and every Monday).
+- **The Market assistant** in Charlie (when it has a provider): "which apps can replace what we pay for, and what would we save". It may only use Berlina's catalog, which Berlina's app serves to Charlie as an MCP server (`/mcp/catalog`, Charlie's token only): `search_apps`, `get_app`, `compare`, `estimate_savings` (subscriptions against the machine spread over four years, its power and the upkeep plan) and `request_install`.
+- **Install requests:** after the person agrees, `request_install` emails the consultant (`modules.charlie.market.leads_to`, needs mail) and keeps a copy that admins see in Berlina (Activity → Requests). `modules.charlie.market.support.eur_month` adds the upkeep plan to the savings estimates. Answers file: `MARKET_LEADS_TO`, `MARKET_SUPPORT_EUR`.
+- `tests/market/eval.mjs` asks the ten test questions in `tests/market/questions.yaml` to a real model (any OpenAI-compatible API) and checks the answers. On 2026-12-10 Qwen3.5-397B and Mistral-Small-4 both answered 10/10 (through Infomaniak AI). Details: PLAN-product.md → Phase 6 as built.
+
 ## Running on Linux with Caddy (phase 2, 2026-12-08)
 
 `server.platform: linux` and `proxy.type: caddy` in `berlina.yaml` (see `berlina.example.yaml` and PLAN-product.md → Phase 2 as built). On the server, as root: `bash scripts/gen-secrets.sh`, `bash scripts/install-host-jobs.sh`, `bash scripts/drive-marker.sh`, `docker compose up -d app`, `bash scripts/create-admin.sh` (Authelia won't start before there is a user), then `docker compose up -d`. The one-script installer (phase 3) will do these steps.
