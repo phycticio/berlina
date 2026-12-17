@@ -144,7 +144,7 @@ Subsonic apps send a username and password in every request. They can't do Berli
      - stopping, restarting or removing a container
      - managing people
      - creating or extending share links
-   - This uses an OIDC `max_age` step-up through Authelia, so nothing new is built for second factors.
+   - This uses an OIDC `prompt=login` step-up through Authelia (not `max_age=0`, which Authelia 4.39 treats as "always ask again": the confirm page looped until 2026-12-17), so nothing new is built for second factors.
 4. Account → **Your sessions**: device (from the user agent), last seen, and "End". Plus "Log out on every device".
 5. **Tests:**
    - An idle session survives 3 hours and is gone after 90 days.

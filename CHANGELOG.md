@@ -5,6 +5,9 @@ release notes say how, and `berlina update` handles it.
 
 ## Unreleased
 
+- Fixed: an admin's "Confirm it's you" before a risky change (people, app access, containers…) asked for the
+  password or passkey again and again and never came back. Berlina asked Authelia for `max_age=0`, which Authelia
+  4.39 treats as "always sign in again"; it now asks with `prompt=login` only.
 - **Immich** (photos and videos, backed up from the phones) as a Berlina app: `sudo berlina app add immich`, or in the
   installer. Sign in with Berlina only (Berlina's admins are Immich's admins), the photos in a drive's folder,
   Immich's database in the nightly backup and back with `berlina restore`. Smart search and faces optional.
