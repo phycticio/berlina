@@ -56,6 +56,9 @@ for c in ${BERLINA_OIDC_CLIENTS:-}; do
   chmod 600 "$BASE/$c"/*
 done
 
+# The market for a LibreChat Berlina doesn't run (market: in berlina.yaml): its token for Berlina's catalog.
+if [ -n "${BERLINA_MARKET:-}" ]; then make "$P/market.token" 48; fi
+
 # Each module's own secrets (modules/<id>/hooks/secrets.sh, sourced: they use make and BASE).
 for m in ${BERLINA_MODULES:-}; do
   f="$(dirname "$0")/../modules/$m/hooks/secrets.sh"
