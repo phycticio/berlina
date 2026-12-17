@@ -73,7 +73,7 @@ On a Mac with macOS 14 or newer and Homebrew, as the Mac's own user (no sudo): `
    - Account → **Where you're signed in** lists your devices. Each one can be ended there, and so can every device except this one (`/api/me/sessions`).
    - **Admins confirm again before risky actions** once their last real sign-in is older than 12 hours (`requireRecentAuth`, the OIDC `auth_time`).
      - Risky actions are: changes to containers, images, people and app access; deleting for good; folder access; and reading a login code.
-     - The API answers 403 with `reauth: true`. The web app then goes to `/auth/login?reauth=1`, which sends Authelia `prompt=login` and `max_age=0` and checks that `auth_time` is new. It comes back with `?confirmed=1`.
+     - The API answers 403 with `reauth: true`. The web app then goes to `/auth/login?reauth=1`, which sends Authelia `prompt=login` (not `max_age=0`: Authelia 4.39 then asks again forever, fixed 2026-12-17) and checks that `auth_time` is new. It comes back with `?confirmed=1`.
      - Everyday things (files, share links, your own account) never ask. Neither does anything a family member does.
    - Authelia: `remember_me: 1y`. Its sign-in page ticks "Remember me" by default (`theme.js`, see "Sign-in look"). Without it, the SSO login ends after 2 idle hours, which matters for the forward-auth apps such as Navidrome's web UI.
    - Deploy restarts Authelia when `authelia/configuration.yml` changed. Its sessions live in memory, so that signs people out of the forward-auth apps once, not out of Berlina.

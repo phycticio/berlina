@@ -27,6 +27,16 @@ export function safeNext(value: unknown): string {
   return value.slice(0, 500);
 }
 
+/**
+ * What the authorization request adds when the person must prove it's them again (?reauth=1).
+ * prompt=login only, never max_age=0: Authelia 4.39 treats max_age=0 as "always sign in again", even right
+ * after the person did, so the confirm page asked forever (fixed 2026-12-17). prompt=login asks only until the
+ * person signs in after the request; the callback still checks auth_time itself.
+ */
+export function reauthParams(reauth: boolean): Record<string, string> {
+  return reauth ? { prompt: 'login' } : {};
+}
+
 /** Marks the page to return to, so the web app can say the identity check worked. */
 function withConfirmed(next: string): string {
   return next + (next.includes('?') ? '&' : '?') + 'confirmed=1';
@@ -71,7 +81,7 @@ export function registerAuth(app: FastifyInstance): void {
       code_challenge_method: 'S256',
       state,
       nonce,
-      ...(reauth ? { prompt: 'login', max_age: '0' } : {}),
+      ...reauthParams(reauth),
     });
     return reply.redirect(url.href);
   });
