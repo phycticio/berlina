@@ -132,6 +132,15 @@ sso:
 #       leads_to: [consultant@example.com]   # install requests are emailed here (needs mail); always kept in Berlina
 #       support: { name: Plan Oficina, eur_month: 49 }   # counted in savings estimates when set (site/pricing.yaml)
 
+# The Market for a LibreChat that Berlina doesn't run (optional; with modules.charlie, set its market there instead).
+# Berlina's app serves its catalog at /mcp/catalog to whoever has <control_dir>/secrets/app/market.token; that
+# LibreChat lists it under mcpServers (Authorization: Bearer <token>) and gives it to a Market agent.
+# market:
+#   language: es                      # of the catalog's texts (default: site.language)
+#   leads_to: [consultant@example.com]   # install requests are emailed here (needs mail); always kept in Berlina
+#   support: { name: Plan Hogar, eur_month: 19 }   # the upkeep plan, counted in savings estimates (site/pricing.yaml)
+#   running: [kuma, immich]           # catalog apps this server already runs outside Berlina's modules
+
 # Music app passwords (optional): lets people make a password for Subsonic apps, through Navidrome's API.
 # music:
 #   url: http://host.docker.internal:4533

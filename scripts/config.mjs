@@ -408,8 +408,41 @@ if (drives.some((d) => d.usesPolicy)) appVolumes.push(`${apps.charlie_control}/e
 // NPM's access and error logs, read-only: only the `logs` folder of its data volume, never its database.
 if (proxyType === 'npm') appVolumes.push({ type: 'volume', source: 'npm_data', target: '/npm-logs', read_only: true, volume: { subpath: 'logs' } });
 
+// ── market (optional): Berlina's catalog for a LibreChat that Berlina doesn't run (with modules.charlie, its market is
+// set there). Berlina's app serves it at /mcp/catalog to whoever has the token (<secrets>/app/market.token, made by
+// scripts/gen-secrets.sh): that LibreChat lists it under mcpServers and gives it to a Market agent.
+let market = null;
+if (cfg.market != null) {
+  if (modules.some((m) => m.id === 'charlie')) fail('market: with modules.charlie, set modules.charlie.market instead');
+  const mk = object(cfg.market, 'market');
+  // The language of the catalog's texts and the Market's sums (default: site.language).
+  const marketLang = mk.language ?? lang;
+  if (!['es', 'en'].includes(marketLang)) fail('market.language: es or en');
+  const leadsTo = list(mk.leads_to ?? [], 'market.leads_to').map((e, i) => email(e, `market.leads_to[${i}]`));
+  if (leadsTo.length && !mail) fail('market.leads_to needs mail (install requests are emailed through it)');
+  let support = null;
+  if (mk.support != null) {
+    const sp = object(mk.support, 'market.support');
+    const eur = sp.eur_month;
+    if (typeof eur !== 'number' || !Number.isFinite(eur) || eur < 0 || eur > 100000) fail('market.support.eur_month must be a price in euros');
+    support = { name: str(sp.name ?? (marketLang === 'es' ? 'Plan de mantenimiento' : 'Upkeep plan'), 'market.support.name', 80), eur_month: eur };
+  }
+  // Apps of the catalog that already run on this server outside Berlina's modules (the Market says so).
+  const ids = catalog.apps.map((a) => a.id);
+  const running = list(mk.running ?? [], 'market.running').map((id, i) => {
+    if (!ids.includes(id)) fail(`market.running[${i}]: "${id}" is not an app of the catalog (${ids.join(', ')})`);
+    return id;
+  });
+  for (const a of catalog.apps) if (running.includes(a.id)) a.installed = true;
+  market = { leadsTo, support };
+  moduleFiles['market/generated/catalog.json'] = JSON.stringify({ language: marketLang, site: siteUrl, apps: catalog.apps, offer: catalog.offer, market: { leads_to: leadsTo, support } });
+  // The folder, not the file: the app reads the catalog on every call, and a file mounted alone would keep the old one.
+  appVolumes.push('./market/generated:/market:ro', `${secrets}/app/market.token:/run/secrets/market.token:ro`);
+}
+
 const appEnv = {
   BERLINA_PUBLIC_URL: siteUrl,
+  ...(market ? { BERLINA_MARKET_FILE: '/market/catalog.json', BERLINA_MARKET_TOKEN_FILE: '/run/secrets/market.token' } : {}),
   BERLINA_PLATFORM: platform === 'linux' ? 'linux' : 'macos',
   BERLINA_OIDC_ISSUER: issuer,
   BERLINA_DRIVES: JSON.stringify(drives.map(({ path: _p, ...d }) => d)),
@@ -646,6 +679,7 @@ const env = {
   // Containers the installer waits for and doctor checks; modules, their hosts and Docker volumes.
   BERLINA_CONTAINERS: ['berlina_app', 'berlina_authelia', ...(caddy ? ['berlina_caddy'] : []), 'berlina_socket_proxy', ...rendered.flatMap((r) => r.meta.containers)].join(' '),
   BERLINA_MODULES: rendered.map((r) => r.id).join(' '),
+  BERLINA_MARKET: market ? 'yes' : '', // the catalog for a LibreChat Berlina doesn't run (gen-secrets.sh makes its token)
   BERLINA_MODULE_HOSTS: rendered.map((r) => r.route?.host).filter(Boolean).join(' '),
   BERLINA_MODULE_VOLUMES: rendered.map((r) => `${r.id}:${Object.keys(r.volumes ?? {}).join(',')}`).join(' '),
   BERLINA_BACKUP_VOLUMES: rendered.flatMap((r) => r.backupVolumes ?? []).join(' '),
