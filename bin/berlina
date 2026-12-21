@@ -770,9 +770,11 @@ cmd_apps() { # connected apps (scripts/apps.mjs): read-only for now
   local run=(docker run --rm --user 0 --network none -e "BERLINA_LANG=$UI_LANG" -v "$CODE:/work:ro" -v "$ETC:$ETC:ro" --entrypoint node)
   # What to probe comes from the files; the probes run here on the host (scripts/apps-facts.sh, read-only), and
   # the app's image (the server has no Node of its own) puts it all together.
-  local targets=()
+  # The facts first, then the container that reads them: started alongside, it would see itself running.
+  local targets=() facts
   mapfile -t targets < <("${run[@]}" "$img" /work/scripts/apps-check.mjs --settings "$SETTINGS" --targets)
-  bash "$CODE/scripts/apps-facts.sh" "${targets[@]}" | "${run[@]}" -i "$img" /work/scripts/apps-check.mjs --settings "$SETTINGS" --facts - "$@"
+  facts=$(bash "$CODE/scripts/apps-facts.sh" "${targets[@]}")
+  printf '%s\n' "$facts" | "${run[@]}" -i "$img" /work/scripts/apps-check.mjs --settings "$SETTINGS" --facts - "$@"
 }
 
 cmd_app() {
