@@ -8,5 +8,8 @@
     "directory": "./site/dist",
     // A missing page gets site/dist/404.html with a 404 status.
     "not_found_handling": "404-page"
-  }
+  },
+  // Pull-request builds run `npx wrangler preview`, which refuses to start without a `previews` block. The site is
+  // static assets only (no vars, bindings or secrets), so a preview needs nothing beyond the settings above.
+  "previews": {}
 }
