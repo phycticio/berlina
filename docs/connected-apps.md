@@ -5,10 +5,10 @@ program installed on the machine itself (Jellyfin on a Mac, say), a NAS down the
 install or run them to look after them. Describe each one in a file, and Berlina can tell how far it already looks
 after it and what's missing.
 
-**Today** Berlina uses the files for three things: `berlina apps check` (how far it looks after each app; it changes
-nothing), its home page (each app's entry, below) and Uptime Kuma (a monitor for each app). Next, the same files
-will put its login in front, copy the apps every night and publish them through its own proxy (PLAN-product.md,
-phase 11).
+**Today** Berlina uses the files for four things: `berlina apps check` (how far it looks after each app; it changes
+nothing), its home page (each app's entry, below), Uptime Kuma (a monitor for each app) and its sign-in (who may open
+each app, below). Next, the same files will copy the apps every night and publish them through its own proxy
+(PLAN-product.md, phase 11).
 
 ## Where the files go
 
@@ -53,10 +53,16 @@ sign_in:
   mode: header                        # oidc ("Sign in with Berlina"), forward-auth (Berlina's login in front,
                                       # then the app's own), header (Berlina's login in front, the app trusts
                                       # Remote-User), own (only the app's login: a public site), none
-  groups: [family]                    # who may open it (admins always may)
-  two_factor: false
+  groups: [family]                    # who may open it (admins always may, with a second factor)
+  two_factor: false                   # true: these groups need a second factor too
   public: [/rest/, /share/]           # paths that open without Berlina's login (forward-auth and header)
-  client: navidrome                   # oidc: its client id in Berlina's sign-in, when it isn't found by address
+# read_groups: [music-read]           # forward-auth and header: groups that may only read (GET, HEAD, OPTIONS)
+# client: navidrome                   # oidc: its client id in Berlina's sign-in (default: the app id)
+# oidc:                               # oidc: the client Berlina's sign-in keeps for it (below)
+#   name: Navidrome                   # shown on the sign-in page (default: the app's name)
+#   redirect_uris: [/auth/callback]   # a path goes on each of its addresses; or full https:// addresses
+#   scopes: [groups]                  # beyond openid, profile and email
+#   token_endpoint_auth_method: client_secret_post   # or client_secret_basic, as the app sends its secret
 launcher:                             # on Berlina's home page; by default its name and first address.
   description: Music                  # launcher: false keeps it off (clients' websites, say)
   order: 2                            # lower comes first (default 100; berlina.yaml's entries count as 100)
@@ -95,8 +101,33 @@ hosts: [shop.example.com, www.shop.example.com]
 vars: { stack: shop, compose_project: shopexamplecom }
 ```
 
-`wordpress-bari` is a WordPress site of nginx, PHP-FPM, MariaDB and Redis (`<stack>_server`, `_app`, `_db`, `_redis`):
-public with WordPress's own login, not on the home page, the database dumped and the site's folder copied.
+The templates in the project:
+
+| Template | What it is |
+|---|---|
+| `wordpress-bari` | A WordPress site of nginx, PHP-FPM, MariaDB and Redis (`<stack>_server`, `_app`, `_db`, `_redis`): public with WordPress's own login, not on the home page, the database dumped and the site's folder copied |
+| `immich` | Immich with "Sign in with Berlina": client `immich`, the web login, Account settings and the phone app as return addresses |
+| `jellyfin-sso` | Jellyfin with the SSO-Auth plugin, provider `berlina`: client `jellyfin`, the plugin's two return addresses on each address, and the `groups` scope |
+| `librechat` | LibreChat run on its own with "Sign in with Berlina": client `librechat`, `/oauth/openid/callback` on each address |
+
+## Berlina's login
+
+`berlina install` writes who may open each app into Berlina's sign-in (Authelia), from `sign_in`:
+
+- **forward-auth and header:** rules on the app's addresses. Its `public` paths open to anyone; admins need a
+  second factor; `groups` need one factor (two with `two_factor: true`); `read_groups` the same, but only to read.
+  Anyone else is refused. The addresses must be on one of the sign-in domains (`site.sign_in` in `berlina.yaml`):
+  the login's cookie only works inside its domain.
+- **oidc with `sign_in.oidc`:** a policy with the same people and a client for the app. Its secret is made by the
+  install: the app gets the plain one from `<secrets>/<client>/oidc-client-<client>.secret`, the sign-in only a
+  digest. Without `sign_in.oidc` the file adds nothing, and the client must come from `berlina.yaml` or a module.
+
+`sso:` in `berlina.yaml` can still add rules, policies and clients of its own. It comes first and wins: an address,
+client or policy it names leaves the file's out, and the install says so (`note:`). A Berlina module with a client or
+policy of the same name stops the install, since only one of them can sign people in.
+
+Changing who may open an app restarts the sign-in when you run `sudo berlina install`: it keeps sessions in memory,
+so everyone signs in again on the apps behind Berlina's login (the apps with "Sign in with Berlina" keep their own).
 
 ## On the home page
 

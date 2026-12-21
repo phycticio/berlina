@@ -1,15 +1,13 @@
 # Jellyfin installed as a program on the host (a Mac, to use its video hardware), not in a container. It signs
-# people in with "Sign in with Berlina" through its SSO plugin.
+# people in with "Sign in with Berlina" through its SSO plugin; the template adds the client Berlina's sign-in keeps
+# for it (connect/templates/jellyfin-sso.yaml).
+template: jellyfin-sso
 name: Jellyfin
 description: Films and TV shows
-catalog: jellyfin
 runs: host
 upstream: http://host.docker.internal:8096
 hosts: [video.example.com]
 sign_in:
-  mode: oidc
-  client: jellyfin
   groups: [family]
-health: /health
 backup:
   paths: ["~/Library/Application Support/jellyfin"]

@@ -1,0 +1,22 @@
+# Jellyfin with the SSO-Auth plugin (9p4), signing people in with "Sign in with Berlina": an OpenID provider named
+# "berlina" in the plugin, client id and secret from <secrets>/<client>/. The plugin reads the groups claim, so
+# it can let in only Berlina's groups for Jellyfin. A file then needs little more than:
+#
+#   template: jellyfin-sso
+#   name: Jellyfin
+#   runs: host
+#   upstream: http://host.docker.internal:8096
+#   hosts: [video.example.com]
+#   sign_in: { groups: [family] }
+#
+# Anything here can be changed in the app's own file (mappings merge, lists are replaced).
+catalog: jellyfin
+sign_in:
+  mode: oidc
+  client: jellyfin
+  oidc:
+    name: Jellyfin
+    # The plugin's two return addresses for the provider "berlina", on each of the app's addresses.
+    redirect_uris: [/sso/OID/redirect/berlina, /sso/OID/r/berlina]
+    scopes: [groups]
+health: /health

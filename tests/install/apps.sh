@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # `berlina apps check` on a fresh install (install-test): a connected app's level, what Berlina knows of the
-# server, and a file with a mistake; then `berlina install` puts the app on the home page. Run as root after the
-# install.
+# server, and a file with a mistake; then `berlina install` puts the app on the home page and writes its rules into
+# Authelia, which answers as the file says. Run as root after the install (and tests/install/2fa.sh).
 set -euo pipefail
 fail() { echo "FAIL: $1" >&2; exit 1; }
 D=/etc/berlina/apps.d
-cleanup() { docker rm -f demo-web >/dev/null 2>&1 || true; rm -f "$D/demo.yaml" "$D/broken.yaml"; }
+cleanup() { docker rm -f demo-web >/dev/null 2>&1 || true; rm -f "$D/demo.yaml" "$D/broken.yaml" /root/demo-pat.pw /root/demo-pat.jar; }
 trap cleanup EXIT
 
 # An app Berlina doesn't run: its own container, published on the host's loopback.
@@ -50,4 +50,32 @@ grep -q 'broken.yaml: runs must be one of' /tmp/apps-install.log || { tail -20 /
 [ "$(sha256sum /opt/berlina/compose.override.yaml)" = "$before" ] || fail "a bad app file changed the generated files"
 rm -f "$D/broken.yaml"
 berlina install >/tmp/apps-install.log 2>&1 || { tail -30 /tmp/apps-install.log; fail "install after removing the bad file"; }
+
+# Berlina's login in front, from the file (phase 11.3): admins with two factors, family may only read, /share/ open.
+cat >>"$D/demo.yaml" <<'EOF'
+hosts: [demo.example.test]
+sign_in: { mode: forward-auth, read_groups: [family], public: [/share/] }
+monitor: false
+EOF
+berlina install >/tmp/apps-install.log 2>&1 || { tail -30 /tmp/apps-install.log; fail "install with the demo behind the login"; }
+grep -q 'demo.example.test' /opt/berlina/authelia/generated/configuration.yml || fail "the demo's rules aren't in Authelia's configuration"
+# Authelia asked as a proxy asks it (auth-request): 200 lets the request through, 401 sends it to the login, 403 refuses.
+authz() { # METHOD PATH [SESSION]
+  (cd /opt/berlina && docker compose exec -T -e M="$1" -e U="https://demo.example.test$2" -e S="${3:-}" app node -e '
+fetch("http://authelia:9091/api/authz/auth-request", { headers: { "X-Original-Method": process.env.M, "X-Original-URL": process.env.U, ...(process.env.S ? { Cookie: `authelia_session=${process.env.S}` } : {}) } })
+  .then((r) => console.log(r.status), (e) => console.log(`error ${e.message}`))' </dev/null)
+}
+for _ in $(seq 1 30); do [ "$(authz GET /share/x)" = 200 ] && break; sleep 2; done
+[ "$(authz GET /share/x)" = 200 ] || fail "a public path should open without the login (got $(authz GET /share/x))"
+[ "$(authz GET /)" = 401 ] || fail "the demo should ask for the login (got $(authz GET /))"
+# demopat, in family: one factor, then read but not write.
+head -c 18 /dev/urandom | base64 | tr -d '/+=' >/root/demo-pat.pw
+(cd /opt/berlina && BERLINA_NEW_PASSWORD=$(cat /root/demo-pat.pw) docker compose exec -T -e BERLINA_NEW_PASSWORD app node --disable-warning=ExperimentalWarning server/cli.ts create-user demopat --name 'Demo Pat' --email demopat@example.test --groups family </dev/null >/dev/null) || fail "create demopat"
+sleep 2   # Authelia rereads the users file, and ignores changes within 0.5 s of the last one
+jq -n --arg p "$(cat /root/demo-pat.pw)" '{username:"demopat",password:$p,keepMeLoggedIn:false}' |
+  curl -sS --cacert /var/lib/berlina/secrets/caddy/root.crt -c /root/demo-pat.jar -H 'Content-Type: application/json' --data-binary @- https://auth.example.test/api/firstfactor >/dev/null
+S=$(awk '$6 == "authelia_session" { print $7 }' /root/demo-pat.jar)
+[ -n "$S" ] || fail "demopat couldn't sign in"
+[ "$(authz GET / "$S")" = 200 ] || fail "family should read the demo (got $(authz GET / "$S"))"
+[ "$(authz POST /form "$S")" = 403 ] || fail "family should not write to the demo (got $(authz POST /form "$S"))"
 echo "apps check: all good"

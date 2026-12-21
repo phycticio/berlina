@@ -82,7 +82,9 @@ launcher:
     sso: true                 # it signs in through Berlina
     # same_tab: true          # open it in the same tab
 
-# Authelia for the apps behind Berlina's login (written into Authelia's configuration).
+# Authelia for the apps behind Berlina's login (written into Authelia's configuration). Optional: connected apps
+# (apps.d/, docs/connected-apps.md) bring their own rules and clients from their sign_in. What is here comes first
+# and wins for the same address, client or policy.
 sso:
   # Forward-auth rules for apps that have no login of their own; the first matching rule wins, and anything
   # else on the sign-in domains is denied. https://www.authelia.com/configuration/security/access-control/

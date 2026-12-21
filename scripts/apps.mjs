@@ -8,6 +8,7 @@
 //   launcherEntry(app)       its entry on Berlina's home page (scripts/config.mjs adds it to the launcher)
 //   monitorFor(app)          its Uptime Kuma monitor (the kuma module, or scripts/kuma-sync.sh for a Kuma Berlina
 //                            doesn't run), or why it has none
+//   autheliaFor(app)         its rules, OIDC policy and client in Authelia's configuration (scripts/config.mjs)
 //   evaluate(app, ctx)       how far Berlina already looks after an app: the integration level and what's missing
 //   parseNpm(lines)          Nginx Proxy Manager's proxy hosts from the lines scripts/apps-facts.sh sends
 //   parseCaddy(text)         the routes in caddy/generated/Caddyfile
@@ -96,6 +97,42 @@ function readYaml(path, YAML, c) {
   return c.object(v ?? {}, 'the file');
 }
 
+const CLIENT = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const SCOPE = /^[a-z][a-z0-9_.:-]{0,63}$/;
+const STANDARD_SCOPES = ['openid', 'profile', 'email'];
+
+/**
+ * sign_in.oidc: the OIDC client Berlina's sign-in keeps for the app. Redirect addresses that are a path are
+ * repeated for each of the app's addresses (wildcards left out); a full URI (an app's own scheme too) is kept.
+ */
+function oidcClientSpec(o, c, hosts, appName) {
+  for (const k of Object.keys(o)) if (!['name', 'redirect_uris', 'scopes', 'token_endpoint_auth_method'].includes(k)) c.fail(`sign_in.oidc: unknown key "${k}"`);
+  const named = hosts.filter((h) => !h.startsWith('*.'));
+  const paths = [];
+  const full = [];
+  for (const [i, u] of c.list(o.redirect_uris ?? [], 'sign_in.oidc.redirect_uris').entries()) {
+    const w = `sign_in.oidc.redirect_uris[${i}]`;
+    if (typeof u === 'string' && URL_PATH.test(u)) paths.push(u);
+    else {
+      c.match(u, /^(https:\/\/[^\s"'<>]+|[a-z][a-z0-9+.-]*:\/\/\/?[^\s"'<>]*)$/, w, 'a path such as /auth/callback, or a full https:// address (or the app\'s own scheme, such as app.immich:///oauth-callback)');
+      if (/^http:/i.test(u)) c.fail(`${w} must use https://`);
+      full.push(u);
+    }
+  }
+  if (paths.length && !named.length) c.fail('sign_in.oidc.redirect_uris has paths, but the app has no hosts to put them on: give full addresses');
+  // Each address with every path, then the full ones: the order the apps' own guides list them in.
+  const redirects = [...new Set([...named.flatMap((h) => paths.map((p) => `https://${h}${p}`)), ...full])];
+  if (!redirects.length) c.fail('sign_in.oidc.redirect_uris: give at least one (where the app gets people back after the login)');
+  const extra = c.list(o.scopes ?? [], 'sign_in.oidc.scopes').map((s, i) => c.match(s, SCOPE, `sign_in.oidc.scopes[${i}]`, 'a scope name such as groups'));
+  const auth = o.token_endpoint_auth_method == null ? 'client_secret_post' : c.oneOf(o.token_endpoint_auth_method, ['client_secret_post', 'client_secret_basic'], 'sign_in.oidc.token_endpoint_auth_method');
+  return {
+    name: o.name == null ? appName : c.text(o.name, 'sign_in.oidc.name', 60),
+    redirect_uris: redirects,
+    scopes: [...new Set([...STANDARD_SCOPES, ...extra])],
+    token_endpoint_auth_method: auth,
+  };
+}
+
 /**
  * Reads apps.d/*.yaml. opts: { YAML, templatesDir, groups: [...], catalogIds: [...], modules: [...] }.
  * A bad file is a problem and is left out; the others are still read.
@@ -180,20 +217,30 @@ function loadApp(path, file, { YAML, templatesDir, groups = ['admins', 'family']
       return g;
     });
 
-  let signIn = { mode: 'none', groups: [], two_factor: false, public: [], client: null };
+  let signIn = { mode: 'none', groups: [], read_groups: [], two_factor: false, public: [], client: null, oidc: null };
   if (a.sign_in != null || hosts.length) {
     const s = c.object(a.sign_in ?? {}, 'sign_in');
-    for (const k of Object.keys(s)) if (!['mode', 'groups', 'two_factor', 'public', 'client'].includes(k)) c.fail(`sign_in: unknown key "${k}"`);
+    for (const k of Object.keys(s)) if (!['mode', 'groups', 'read_groups', 'two_factor', 'public', 'client', 'oidc'].includes(k)) c.fail(`sign_in: unknown key "${k}"`);
     const mode = c.oneOf(s.mode, SIGN_IN, 'sign_in.mode');
+    const proxied = ['forward-auth', 'header'].includes(mode);
     signIn = {
       mode,
       groups: knownGroups(s.groups, 'sign_in.groups'),
+      read_groups: knownGroups(s.read_groups, 'sign_in.read_groups'),
       two_factor: c.bool(s.two_factor, 'sign_in.two_factor'),
       public: c.list(s.public ?? [], 'sign_in.public').map((p, i) => c.match(p, URL_PATH, `sign_in.public[${i}]`, 'a path such as /share/')),
-      client: s.client == null ? null : c.match(s.client, /^[a-z0-9][a-z0-9_-]{0,63}$/, 'sign_in.client', 'an OIDC client id'),
+      client: s.client == null ? null : c.match(s.client, CLIENT, 'sign_in.client', 'an OIDC client id'),
+      oidc: null,
     };
-    if (['forward-auth', 'header'].includes(mode) && !hosts.length) c.fail(`sign_in.mode ${mode} needs hosts`);
-    if (signIn.public.length && !['forward-auth', 'header'].includes(mode)) c.fail('sign_in.public only makes sense with mode forward-auth or header');
+    if (proxied && !hosts.length) c.fail(`sign_in.mode ${mode} needs hosts`);
+    if (signIn.public.length && !proxied) c.fail('sign_in.public only makes sense with mode forward-auth or header');
+    if (signIn.read_groups.length && !proxied) c.fail('sign_in.read_groups only makes sense with mode forward-auth or header');
+    const both = signIn.read_groups.filter((g) => signIn.groups.includes(g) || g === 'admins');
+    if (both.length) c.fail(`sign_in.read_groups: ${both.join(', ')} already has full access (sign_in.groups, or admins)`);
+    if (s.oidc != null) {
+      if (mode !== 'oidc') c.fail('sign_in.oidc only makes sense with mode oidc');
+      signIn.oidc = oidcClientSpec(c.object(s.oidc, 'sign_in.oidc'), c, hosts, name);
+    }
   }
 
   // launcher: false (not on the home page), or what to show; by default the app's name and first address.
@@ -335,6 +382,65 @@ export function monitorFor(app) {
   const open = ['own', 'none', 'oidc'].includes(app.signIn.mode) || app.signIn.public.some((p) => path.startsWith(p));
   if (!open) return { monitor: null, why: m(`Su salud (${path}) está detrás del inicio de sesión de Berlina: pon monitor.url (una ruta pública) o monitor: false.`, `Its health (${path}) is behind Berlina's login: set monitor.url (a public path) or monitor: false.`) };
   return { monitor: { name, url: `https://${host}${path}`, accepted: statuses(app.monitor?.expect ?? app.health.expect) } };
+}
+
+/** A path under sign_in.public as an Authelia resource: the path and everything under it, query included. */
+export function publicResource(path) {
+  const esc = path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return path.endsWith('/') ? `^${esc}.*$` : `^${esc}([/?].*)?$`;
+}
+
+/** The name of the OIDC authorization policy for a client (Authelia's policy names take no "-"). */
+export const policyName = (client) => client.replace(/-/g, '_');
+
+const subjectOf = (gs) => (gs.length === 1 ? `group:${gs[0]}` : gs.map((g) => [`group:${g}`]));
+
+/**
+ * What the app puts in Authelia's configuration (scripts/config.mjs), from its sign_in:
+ *   forward-auth, header  access rules on its addresses: the public paths open (bypass), admins with two factors,
+ *                         sign_in.groups with one (two with two_factor), sign_in.read_groups the same but only to
+ *                         read (GET, HEAD, OPTIONS). Anyone else meets the final deny config.mjs adds.
+ *   oidc + sign_in.oidc   an authorization policy with the same people, and the client that uses it. Its secret is
+ *                         made by scripts/gen-secrets.sh (the digest Authelia reads, the plain one for the app).
+ * { rules: [...], policy: { name, value } | null, client: {...} | null }
+ */
+export function autheliaFor(app) {
+  const s = app.signIn;
+  const out = { rules: [], policy: null, client: null };
+  const factor = s.two_factor ? 'two_factor' : 'one_factor';
+  const groups = s.groups.filter((g) => g !== 'admins');
+  if (s.mode === 'forward-auth' || s.mode === 'header') {
+    const domain = app.hosts.length === 1 ? app.hosts[0] : [...app.hosts];
+    if (s.public.length) out.rules.push({ domain, resources: s.public.map(publicResource), policy: 'bypass' });
+    out.rules.push({ domain, subject: 'group:admins', policy: 'two_factor' });
+    if (groups.length) out.rules.push({ domain, subject: subjectOf(groups), policy: factor });
+    if (s.read_groups.length) out.rules.push({ domain, methods: ['GET', 'HEAD', 'OPTIONS'], subject: subjectOf(s.read_groups), policy: factor });
+  } else if (s.mode === 'oidc' && s.oidc) {
+    const id = s.client ?? app.id;
+    const name = policyName(id);
+    out.policy = {
+      name,
+      value: {
+        default_policy: 'deny',
+        rules: [{ policy: 'two_factor', subject: 'group:admins' }, ...groups.map((g) => ({ policy: factor, subject: `group:${g}` }))],
+      },
+    };
+    out.client = {
+      client_id: id,
+      client_name: s.oidc.name,
+      public: false,
+      authorization_policy: name,
+      consent_mode: 'implicit',
+      require_pkce: true,
+      pkce_challenge_method: 'S256',
+      redirect_uris: s.oidc.redirect_uris,
+      scopes: s.oidc.scopes,
+      response_types: ['code'],
+      grant_types: ['authorization_code'],
+      token_endpoint_auth_method: s.oidc.token_endpoint_auth_method,
+    };
+  }
+  return out;
 }
 
 /** Two monitor addresses are the same one (https://a.example.com and https://a.example.com/ are). */
