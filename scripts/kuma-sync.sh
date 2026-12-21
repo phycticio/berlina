@@ -8,8 +8,10 @@
 #   bash <project_dir>/scripts/kuma-sync.sh              add them
 # (With modules.kuma, `berlina install` does this for Berlina's own Kuma.)
 set -euo pipefail
-. "$(dirname "$0")/lib/platform.sh"
+# The settings first: on a Mac, platform.sh picks Docker by the Colima profile they name (BERLINA_COLIMA_PROFILE).
 . "$(dirname "$0")/lib/config.sh"
+CODE=$BERLINA_ROOT # platform.sh reads it on a Mac (.mac-dirs), as bin/berlina sets it
+. "$(dirname "$0")/lib/platform.sh"
 config_need BERLINA_KUMA_NETWORK BERLINA_KUMA_URL
 dry=0
 case "${1:-}" in
