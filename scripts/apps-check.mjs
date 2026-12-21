@@ -145,8 +145,20 @@ const siteHost = (() => {
     return '';
   }
 })();
+// The home page as Berlina last rendered it (compose.override.yaml, which config.mjs writes: berlina.yaml's
+// launcher plus the connected apps'); read for BERLINA_APPS only, never printed. Else berlina.yaml's launcher.
+const launcherNow = (() => {
+  const f = join(root, 'compose.override.yaml');
+  try {
+    const apps = JSON.parse(YAML.parse(readFileSync(f, 'utf8'))?.services?.app?.environment?.BERLINA_APPS ?? 'null');
+    if (Array.isArray(apps)) return apps;
+  } catch {
+    // not rendered yet, or unreadable
+  }
+  return Array.isArray(cfg.launcher) ? cfg.launcher : [];
+})();
 const ctx = {
-  launcher: Array.isArray(cfg.launcher) ? cfg.launcher : [],
+  launcher: launcherNow,
   routes,
   proxyType,
   probes: facts.probes,

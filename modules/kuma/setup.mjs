@@ -6,14 +6,19 @@
 //   4. Kuma's own login off and "trust the proxy" on: Berlina's login is in front (Caddy's forward_auth).
 // Run by hooks/post-install.sh in Berlina's image, on Kuma's network:
 //   node setup.mjs /work/generated/setup.json      (secrets at /secrets, Authelia's mail login at /mail)
+// With "monitorsOnly" in the file (scripts/kuma-sync.sh, for a Kuma Berlina doesn't run): only step 3, never its
+// account, alerts or settings, and only on a Kuma whose own login is off. With "dryRun", it only says what it would add.
+// A monitor is added when Kuma has none by that name or address; one that exists is never changed.
 // Kuma has no REST API for this; it speaks Socket.IO, done here by hand over Node's WebSocket.
 import { readFileSync } from 'node:fs';
 
 const cfg = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const USER = 'berlina';
 const read = (f) => readFileSync(f, 'utf8').trim();
-const password = read('/secrets/admin.password');
-const pushToken = read('/secrets/backup-push.token');
+const only = cfg.monitorsOnly === true;
+if (process.env.KUMA_DRY_RUN === '1') cfg.dryRun = true;
+const password = only ? null : read('/secrets/admin.password');
+const pushToken = only ? null : read('/secrets/backup-push.token');
 const ALERT_NAME = 'Berlina email';
 const log = (m) => console.log(`[kuma] ${m}`);
 function die(m) {
@@ -68,6 +73,7 @@ const k = new Kuma();
 await k.connect(process.env.KUMA_WS ?? 'ws://kuma:3001');
 // After the handshake Kuma says "setup" (no account yet), then "autoLogin" (its login is off) or "loginRequired".
 const state = await Promise.race([k.wait('autoLogin').then(() => 'auto'), k.wait('loginRequired').then(() => 'login')]);
+if (state === 'login' && only) die("this Kuma asks for its own login: kuma-sync only works with Kuma's login off (Berlina's login in front)");
 if (state === 'login') {
   if (k.seen.has('setup')) {
     const r = await k.call('setup', USER, password);
@@ -82,7 +88,7 @@ const [notificationList] = await k.wait('notificationList');
 
 // 2. The email alert, kept in step with berlina.yaml's mail (and its password).
 let alertId = null;
-if (cfg.alerts) {
+if (cfg.alerts && !only) {
   const a = cfg.alerts;
   const existing = notificationList.find((n) => n.name === ALERT_NAME);
   const r = await k.call(
@@ -109,11 +115,26 @@ if (cfg.alerts) {
   log(`email alerts to ${a.to.join(', ')}`);
 }
 
-// 3. Monitors, by name.
-const have = new Set(Object.values(monitorList).map((m) => m.name));
+// 3. Monitors, by name or address.
+const sameUrl = (a, b) => {
+  try {
+    const x = new URL(a);
+    const y = new URL(b);
+    const p = (u) => u.pathname.replace(/\/+$/, '');
+    return x.protocol === y.protocol && x.host.toLowerCase() === y.host.toLowerCase() && p(x) === p(y) && x.search === y.search;
+  } catch {
+    return false;
+  }
+};
+const existing = Object.values(monitorList);
 let added = 0;
 for (const m of cfg.monitors) {
-  if (have.has(m.name)) continue;
+  if (existing.some((e) => e.name === m.name || (m.url && e.url && sameUrl(e.url, m.url)))) continue;
+  if (cfg.dryRun) {
+    log(`would add "${m.name}" (${m.url})`);
+    added++;
+    continue;
+  }
   const base = {
     name: m.name,
     active: true,
@@ -121,8 +142,9 @@ for (const m of cfg.monitors) {
     retryInterval: m.interval ?? 60,
     resendInterval: 0,
     maxretries: m.type === 'push' ? 0 : 2,
-    accepted_statuscodes: ['200-299'],
-    notificationIDList: alertId ? { [alertId]: true } : {},
+    accepted_statuscodes: m.accepted ?? ['200-299'],
+    // Berlina's email alert; on a Kuma Berlina doesn't run, the alerts that Kuma gives new monitors (its defaults).
+    notificationIDList: alertId ? { [alertId]: true } : Object.fromEntries(notificationList.filter((n) => n.isDefault).map((n) => [n.id, true])),
     conditions: [],
     kafkaProducerBrokers: [],
     kafkaProducerSaslOptions: { mechanism: 'None' },
@@ -136,7 +158,8 @@ for (const m of cfg.monitors) {
   if (!r.ok) die(`monitor "${m.name}": ${r.msg}`);
   added++;
 }
-log(added ? `${added} monitor(s) added (${cfg.monitors.length} in all)` : `${cfg.monitors.length} monitors, nothing to add`);
+log(added ? `${added} monitor(s) ${cfg.dryRun ? 'to add' : 'added'} (${cfg.monitors.length} in all)` : `${cfg.monitors.length} monitors, nothing to add`);
+if (only) process.exit(0);
 
 // 4. Kuma's login off (Berlina's is in front), the proxy trusted, its address known (links in the alerts).
 const s = await k.call('getSettings');

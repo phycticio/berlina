@@ -3,7 +3,7 @@
 # configuration (authelia/generated/configuration.yml) and .config.env (read by the scripts); scripts/deploy.sh
 # runs it first. Never edit those files by hand.
 # Apps that run on this server outside Berlina go in apps.d/<id>.yaml next to this file, one each
-# (docs/connected-apps.md); `berlina apps check` reads them.
+# (docs/connected-apps.md): `berlina apps check` reads them, and they reach the home page and Uptime Kuma.
 
 server:
   ssh: berlina.example.com                # where scripts/deploy.sh copies the project (an ssh host)
@@ -39,6 +39,13 @@ site:
 proxy:
   type: none
   # npm_volume: proxy_data    # with type npm: NPM's data volume
+
+# kuma (optional): an Uptime Kuma Berlina doesn't run, which `sudo berlina apps kuma` gives a monitor for each connected
+# app (apps.d/, docs/connected-apps.md). Kuma's own login must be off, with Berlina's login in front of it.
+# (With modules.kuma, Berlina's own Kuma gets them at install.)
+# kuma:
+#   network: kuma_net             # a Docker network where Kuma answers
+#   url: http://uptime-kuma:3001  # its address on that network
 
 # Groups people can be put in, besides admins (everything, always with a second factor) and family (the apps
 # and folders they are given). Usually one per app, so someone can get that app and nothing else.

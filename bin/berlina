@@ -20,6 +20,8 @@
 #   sudo berlina app remove kuma|charlie|immich [--purge]     (--purge deletes its data too)
 #   sudo berlina apps check [--json] [--all]   connected apps (apps.d/): how far Berlina looks after each one, and
 #                                              what on the server no file describes yet; changes nothing
+#   sudo berlina apps kuma [--dry-run]         adds the connected apps' monitors to an Uptime Kuma Berlina doesn't run
+#                                              (kuma: in the settings; with the kuma module, `berlina install` does it)
 #
 # Where things are:
 #   /opt/berlina                 this release's code and the files generated from the settings
@@ -762,10 +764,12 @@ apply_settings() { # after a change to berlina.yaml: what `berlina install` does
   start
 }
 
-cmd_apps() { # connected apps (scripts/apps.mjs): read-only for now
+cmd_apps() { # connected apps (scripts/apps.mjs)
   need_root apps
   local action="${1:-check}"; shift || true
-  [ "$action" = check ] || die "$(t 'Uso: berlina apps check [--json] [--all]' 'Usage: berlina apps check [--json] [--all]')"
+  # An Uptime Kuma Berlina doesn't run (kuma: in the settings): add the connected apps' monitors it lacks.
+  [ "$action" = kuma ] && { bash "$CODE/scripts/kuma-sync.sh" "$@"; return; }
+  [ "$action" = check ] || die "$(t 'Uso: berlina apps check [--json] [--all] | berlina apps kuma [--dry-run]' 'Usage: berlina apps check [--json] [--all] | berlina apps kuma [--dry-run]')"
   local img; img=$(app_image)
   local run=(docker run --rm --user 0 --network none -e "BERLINA_LANG=$UI_LANG" -v "$CODE:/work:ro" -v "$ETC:$ETC:ro" --entrypoint node)
   # What to probe comes from the files; the probes run here on the host (scripts/apps-facts.sh, read-only), and

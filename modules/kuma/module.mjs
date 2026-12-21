@@ -70,7 +70,10 @@ export function generate(k, ctx, all) {
     { name: 'Berlina', url: `${ctx.siteUrl}/healthz` },
     ...ctx.signIn.map((s) => ({ name: `${ctx.lang === 'es' ? 'Inicio de sesión' : 'Sign-in'} (${new URL(s.url).hostname})`, url: `${s.url}/api/health` })),
     ...all.filter((m) => m.health).map((m) => ({ name: m.name, url: m.health })),
-  ].map((m) => ({ type: 'http', ...m }));
+  ];
+  // The connected apps' monitors (apps.d/, scripts/apps.mjs monitorFor), after Berlina's own; a name only once.
+  for (const c of ctx.connectedMonitors ?? []) if (!monitors.some((x) => x.name === c.name)) monitors.push(c);
+  for (const m of monitors) m.type = 'http';
   if (ctx.backup) monitors.push({ type: 'push', name: ctx.lang === 'es' ? 'Copias de Berlina' : 'Berlina backups', interval: 26 * 3600 });
   return {
     'modules/kuma/generated/setup.json': JSON.stringify(
