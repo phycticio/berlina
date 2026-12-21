@@ -5,9 +5,10 @@ program installed on the machine itself (Jellyfin on a Mac, say), a NAS down the
 install or run them to look after them. Describe each one in a file, and Berlina can tell how far it already looks
 after it and what's missing.
 
-**Today (phase 1) this is read-only:** `berlina apps check` reads the files and the server and changes nothing.
-Next, Berlina will use the same files to show the apps on its home page and watch them in Uptime Kuma, then to put
-its login in front, copy them every night and publish them through its own proxy (PLAN-product.md, phase 11).
+**Today** Berlina uses the files for three things: `berlina apps check` (how far it looks after each app; it changes
+nothing), its home page (each app's entry, below) and Uptime Kuma (a monitor for each app). Next, the same files
+will put its login in front, copy the apps every night and publish them through its own proxy (PLAN-product.md,
+phase 11).
 
 ## Where the files go
 
@@ -58,8 +59,11 @@ sign_in:
   client: navidrome                   # oidc: its client id in Berlina's sign-in, when it isn't found by address
 launcher:                             # on Berlina's home page; by default its name and first address.
   description: Music                  # launcher: false keeps it off (clients' websites, say)
+  order: 2                            # lower comes first (default 100; berlina.yaml's entries count as 100)
+# name, url, groups (who sees it), sso (opens with Berlina's login), same_tab (uses Berlina's sidebar) too
 health: /ping                         # checked on the upstream, sent with the app's first address as Host;
                                       # or { path: /, expect: [403] } when another answer means it's up
+monitor: { url: "https://music.example.com/rest/ping.view" }   # Uptime Kuma's check (below); monitor: false: none
 backup:
   volumes: [navidrome_db]             # Docker volumes
   paths: [/srv/navidrome/data]        # folders
@@ -93,6 +97,38 @@ vars: { stack: shop, compose_project: shopexamplecom }
 
 `wordpress-bari` is a WordPress site of nginx, PHP-FPM, MariaDB and Redis (`<stack>_server`, `_app`, `_db`, `_redis`):
 public with WordPress's own login, not on the home page, the database dumped and the site's folder copied.
+
+## On the home page
+
+Each app with a `launcher` (the default) gets an entry on Berlina's home page, for the groups it names, after
+`berlina.yaml`'s own `launcher:` list. An app listed in both shows once, as `berlina.yaml` says. After changing a
+file, run `sudo berlina install` again (it renders the settings; a file with a mistake stops it before anything
+changes, like a mistake in `berlina.yaml`).
+
+## In Uptime Kuma
+
+Each app gets a monitor named after it. By default it checks the app's first address plus its health path, from the
+internet side: `https://music.example.com/ping`. Kuma follows no redirects, so that only works when the path opens
+without Berlina's login: apps with their own login (`own`, `none`), OIDC apps, and paths under `sign_in.public`.
+For the others, give `monitor.url` (a public path, or an address Kuma reaches inside the server, such as
+`http://music:4533/ping`) or `monitor: false`. `monitor.expect` lists the answers that mean it's up (by default
+`health.expect`, else 200 to 299), `monitor.name` another name.
+
+- **With Berlina's Kuma module**, `berlina install` adds the monitors with Berlina's own (Berlina, sign-in, backups).
+- **With a Kuma Berlina doesn't run**, say where it answers in `berlina.yaml`, then add them with
+  `sudo berlina apps kuma` (`--dry-run` first lists what it would add):
+
+  ```yaml
+  kuma:
+    network: kuma_net             # a Docker network where Kuma answers
+    url: http://uptime-kuma:3001  # its address on that network
+  ```
+
+  Kuma's own login must be off, with Berlina's login in front of it (a Kuma that asks for its password is
+  refused). New monitors get the alerts Kuma gives new monitors.
+
+Either way a monitor is only added: Kuma's monitors with the same name or address are left as they are, and none is
+ever changed or removed, so monitors made by hand stay. `berlina apps check` says which apps still lack one.
 
 ## berlina apps check
 

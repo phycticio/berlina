@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # `berlina apps check` on a fresh install (install-test): a connected app's level, what Berlina knows of the
-# server, and a file with a mistake. Run as root after the install.
+# server, and a file with a mistake; then `berlina install` puts the app on the home page. Run as root after the
+# install.
 set -euo pipefail
 fail() { echo "FAIL: $1" >&2; exit 1; }
 D=/etc/berlina/apps.d
@@ -35,4 +36,18 @@ jq -e '.apps[] | select(.id == "demo") | .steps[] | select(.step == "watched") |
 printf 'name: Broken\nruns: sometimes\n' >"$D/broken.yaml"
 if berlina apps check >/tmp/apps.txt 2>&1; then fail "a bad file should make it exit 1"; fi
 grep -q 'broken.yaml: runs must be one of' /tmp/apps.txt || { cat /tmp/apps.txt; fail "the bad file isn't named"; }
+rm -f "$D/broken.yaml"
+
+# On the home page: `berlina install` renders the settings again, the connected apps' entries with them.
+echo 'launcher: { url: "http://127.0.0.1:8099", description: Demo site, order: 0 }' >>"$D/demo.yaml"
+berlina install >/tmp/apps-install.log 2>&1 || { tail -30 /tmp/apps-install.log; fail "install with a connected app"; }
+grep -qF '"id":"demo","name":"Demo","url":"http://127.0.0.1:8099"' /opt/berlina/compose.override.yaml || fail "the demo isn't in the launcher (BERLINA_APPS)"
+# A bad file stops the install before anything changes, like a mistake in berlina.yaml.
+printf 'name: Broken\nruns: sometimes\n' >"$D/broken.yaml"
+before=$(sha256sum /opt/berlina/compose.override.yaml)
+if berlina install >/tmp/apps-install.log 2>&1; then fail "install should stop at a bad app file"; fi
+grep -q 'broken.yaml: runs must be one of' /tmp/apps-install.log || { tail -20 /tmp/apps-install.log; fail "install doesn't name the bad file"; }
+[ "$(sha256sum /opt/berlina/compose.override.yaml)" = "$before" ] || fail "a bad app file changed the generated files"
+rm -f "$D/broken.yaml"
+berlina install >/tmp/apps-install.log 2>&1 || { tail -30 /tmp/apps-install.log; fail "install after removing the bad file"; }
 echo "apps check: all good"

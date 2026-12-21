@@ -6,6 +6,10 @@
 //   caddy/generated/Caddyfile           with proxy.type caddy
 //   modules/<id>/generated/…            each module's own files (modules in berlina.yaml; modules/<id>/module.mjs)
 //   .config.env                         the same settings for the shell scripts (scripts/lib/config.sh reads it)
+//   connect/generated/kuma.json         with `kuma:` (an Uptime Kuma Berlina doesn't run): the connected apps'
+//                                       monitors, for scripts/kuma-sync.sh
+// It also reads the connected apps (apps.d/<id>.yaml next to berlina.yaml, scripts/apps.mjs): their launcher
+// entries, the catalog apps they are, and their Kuma monitors.
 // Run where the project is edited (it uses the app's own `yaml` package): node scripts/config.mjs [berlina.yaml].
 // scripts/deploy.sh runs it first. None of the outputs is in git; never edit them by hand.
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
@@ -14,6 +18,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CatalogError, loadCatalog } from './catalog.mjs';
+import { launcherEntry, loadApps, monitorFor } from './apps.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 // The yaml package: the app's own (where the project is edited), or the one in Berlina's image, where the
@@ -252,6 +257,38 @@ const launcher = list(cfg.launcher ?? [], 'launcher').map((a, i) => {
   };
 });
 
+// ── Connected apps: apps that run here outside Berlina, one file each in apps.d/ next to berlina.yaml
+// (scripts/apps.mjs, docs/connected-apps.md). A bad file stops here, like a mistake in berlina.yaml.
+const connectedDir = join(dirname(source), 'apps.d');
+const connected = (() => {
+  const catalogDir = join(root, 'catalog', 'apps');
+  const r = loadApps(connectedDir, {
+    YAML,
+    templatesDir: join(root, 'connect', 'templates'),
+    groups,
+    catalogIds: existsSync(catalogDir) ? readdirSync(catalogDir).filter((f) => f.endsWith('.yaml')).map((f) => f.slice(0, -5)) : null,
+    modules: readdirSync(join(root, 'modules')).filter((d) => existsSync(join(root, 'modules', d, 'module.mjs'))),
+  });
+  if (r.problems.length) fail(`connected apps (${connectedDir}):\n  ${r.problems.join('\n  ')}`);
+  return r.apps;
+})();
+// Their home-page entries after berlina.yaml's (which wins for the same id or address), by launcher.order: berlina.yaml's
+// count as 100, the default, so a file's lower number comes first and the rest keep their order.
+{
+  const urls = new Set(launcher.map((l) => l.url.replace(/\/+$/, '')));
+  const order = new Map(launcher.map((l) => [l, 100]));
+  for (const a of connected) {
+    const e = launcherEntry(a);
+    if (!e || launcherIds.has(e.id) || urls.has(e.url.replace(/\/+$/, ''))) continue;
+    const { order: o, ...entry } = e;
+    launcherIds.add(e.id);
+    launcher.push(entry);
+    order.set(entry, o);
+  }
+  launcher.sort((x, y) => order.get(x) - order.get(y));
+}
+const connectedMonitors = connected.map((a) => monitorFor(a).monitor).filter(Boolean);
+
 // ── sso: Authelia rules, OIDC policies and clients for the apps behind Berlina's login
 const sso = cfg.sso == null ? {} : object(cfg.sso, 'sso');
 const accessRules = list(sso.access_rules ?? [], 'sso.access_rules').map((r, i) => object(r, `sso.access_rules[${i}]`));
@@ -352,8 +389,10 @@ try {
   if (err instanceof CatalogError) fail(err.message);
   throw err;
 }
-for (const a of catalog.apps) a.installed = a.id === 'berlina' || modules.some((m) => m.id === a.module);
-const renderCtx = { ...moduleCtx, drives: drives.map(({ id, path, writable }) => ({ id, path, writable })), siteUrl, issuer, secrets, timezone, internalCa, backup, catalog, yaml: (v) => YAML.stringify(v, { lineWidth: 0 }) };
+// A connected app's `catalog:` says it runs here too (market.running, for the same, is older).
+const connectedCatalog = new Set(connected.map((a) => a.catalog).filter(Boolean));
+for (const a of catalog.apps) a.installed = a.id === 'berlina' || modules.some((m) => m.id === a.module) || connectedCatalog.has(a.id);
+const renderCtx = { ...moduleCtx, drives: drives.map(({ id, path, writable }) => ({ id, path, writable })), siteUrl, issuer, secrets, timezone, internalCa, backup, catalog, connectedMonitors, yaml: (v) => YAML.stringify(v, { lineWidth: 0 }) };
 const rendered = modules.map((m) => ({ id: m.id, name: m.mod.meta.name, meta: m.mod.meta, ...m.mod.render(m.settings, renderCtx) }));
 const userAttributes = {};
 const claimsPolicies = {};
@@ -438,6 +477,19 @@ if (cfg.market != null) {
   moduleFiles['market/generated/catalog.json'] = JSON.stringify({ language: marketLang, site: siteUrl, apps: catalog.apps, offer: catalog.offer, market: { leads_to: leadsTo, support } });
   // The folder, not the file: the app reads the catalog on every call, and a file mounted alone would keep the old one.
   appVolumes.push('./market/generated:/market:ro', `${secrets}/app/market.token:/run/secrets/market.token:ro`);
+}
+
+// ── kuma (optional): an Uptime Kuma that Berlina doesn't run (with modules.kuma, Berlina's own gets the monitors).
+// scripts/kuma-sync.sh adds the connected apps' monitors it lacks, from a throwaway container on `network`, the
+// Docker network where Kuma answers at `url`. Kuma's own login must be off (Berlina's login in front of it).
+let kumaExternal = null;
+if (cfg.kuma != null) {
+  if (modules.some((m) => m.id === 'kuma')) fail('kuma: with modules.kuma, Berlina sets up its own Kuma');
+  const k = object(cfg.kuma, 'kuma');
+  if (typeof k.network !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(k.network)) fail('kuma.network must be the Docker network where Kuma answers');
+  if (typeof k.url !== 'string' || !/^http:\/\/[a-z0-9._-]+:\d{1,5}$/i.test(k.url)) fail('kuma.url must be http://host:port on that network, e.g. http://uptime-kuma:3001');
+  kumaExternal = { network: k.network, url: k.url };
+  moduleFiles['connect/generated/kuma.json'] = JSON.stringify({ monitorsOnly: true, monitors: connectedMonitors.map((mo) => ({ type: 'http', ...mo })) }, null, 2);
 }
 
 const appEnv = {
@@ -680,6 +732,8 @@ const env = {
   BERLINA_CONTAINERS: ['berlina_app', 'berlina_authelia', ...(caddy ? ['berlina_caddy'] : []), 'berlina_socket_proxy', ...rendered.flatMap((r) => r.meta.containers)].join(' '),
   BERLINA_MODULES: rendered.map((r) => r.id).join(' '),
   BERLINA_MARKET: market ? 'yes' : '', // the catalog for a LibreChat Berlina doesn't run (gen-secrets.sh makes its token)
+  BERLINA_KUMA_NETWORK: kumaExternal?.network ?? '', // an Uptime Kuma Berlina doesn't run (scripts/kuma-sync.sh)
+  BERLINA_KUMA_URL: kumaExternal?.url ?? '',
   BERLINA_MODULE_HOSTS: rendered.map((r) => r.route?.host).filter(Boolean).join(' '),
   BERLINA_MODULE_VOLUMES: rendered.map((r) => `${r.id}:${Object.keys(r.volumes ?? {}).join(',')}`).join(' '),
   BERLINA_BACKUP_VOLUMES: rendered.flatMap((r) => r.backupVolumes ?? []).join(' '),

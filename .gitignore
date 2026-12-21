@@ -25,3 +25,6 @@ market/generated/
 
 # This server's connected apps (scripts/apps.mjs): one file each, next to berlina.yaml
 /apps.d/
+
+# The connected apps' Kuma monitors for a Kuma Berlina doesn't run (scripts/config.mjs)
+connect/generated/

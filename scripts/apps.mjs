@@ -5,6 +5,9 @@
 // phase 11). Shared shapes go in connect/templates/<name>.yaml (`template:` in an app's file).
 //
 //   loadApps(dir, opts)      reads and checks every file; { apps, problems } (one problem per bad file)
+//   launcherEntry(app)       its entry on Berlina's home page (scripts/config.mjs adds it to the launcher)
+//   monitorFor(app)          its Uptime Kuma monitor (the kuma module, or scripts/kuma-sync.sh for a Kuma Berlina
+//                            doesn't run), or why it has none
 //   evaluate(app, ctx)       how far Berlina already looks after an app: the integration level and what's missing
 //   parseNpm(lines)          Nginx Proxy Manager's proxy hosts from the lines scripts/apps-facts.sh sends
 //   parseCaddy(text)         the routes in caddy/generated/Caddyfile
@@ -154,7 +157,7 @@ function loadApp(path, file, { YAML, templatesDir, groups = ['admins', 'family']
   const { vars: _x, template: _t, ...rest } = raw;
   const a = substitute(rest, vars, c, 'the file');
 
-  const known = new Set(['id', 'name', 'description', 'runs', 'project', 'compose_project', 'containers', 'upstream', 'hosts', 'sign_in', 'launcher', 'health', 'backup', 'catalog', 'module', 'charlie', 'notes']);
+  const known = new Set(['id', 'name', 'description', 'runs', 'project', 'compose_project', 'containers', 'upstream', 'hosts', 'sign_in', 'launcher', 'health', 'monitor', 'backup', 'catalog', 'module', 'charlie', 'notes']);
   for (const k of Object.keys(a)) if (!known.has(k)) c.fail(`unknown key "${k}" (see docs/connected-apps.md)`);
 
   const name = c.text(a.name, 'name', 60);
@@ -198,7 +201,8 @@ function loadApp(path, file, { YAML, templatesDir, groups = ['admins', 'family']
   const firstHost = hosts.find((h) => !h.startsWith('*.'));
   if (a.launcher !== false && (a.launcher != null || firstHost)) {
     const l = a.launcher == null ? {} : c.object(a.launcher, 'launcher');
-    for (const k of Object.keys(l)) if (!['name', 'description', 'url', 'groups', 'sso'].includes(k)) c.fail(`launcher: unknown key "${k}"`);
+    for (const k of Object.keys(l)) if (!['name', 'description', 'url', 'groups', 'sso', 'same_tab', 'order'].includes(k)) c.fail(`launcher: unknown key "${k}"`);
+    if (l.order != null && (!Number.isInteger(l.order) || l.order < 0 || l.order > 9999)) c.fail('launcher.order must be a whole number from 0 to 9999 (lower comes first)');
     const url = l.url == null ? (firstHost ? `https://${firstHost}` : null) : l.url;
     if (typeof url !== 'string' || !/^https?:\/\/[^\s"'<>]+$/.test(url)) c.fail('launcher.url must be an address (or give the app hosts)');
     launcher = {
@@ -207,6 +211,8 @@ function loadApp(path, file, { YAML, templatesDir, groups = ['admins', 'family']
       url,
       groups: l.groups == null ? [...new Set(['admins', ...signIn.groups])] : knownGroups(l.groups, 'launcher.groups'),
       sso: l.sso == null ? ['oidc', 'forward-auth', 'header'].includes(signIn.mode) : c.bool(l.sso, 'launcher.sso'),
+      sameTab: c.bool(l.same_tab, 'launcher.same_tab'),
+      order: l.order ?? 100,
     };
   }
 
@@ -219,6 +225,22 @@ function loadApp(path, file, { YAML, templatesDir, groups = ['admins', 'family']
     const expect = h.expect == null ? null : c.list(Array.isArray(h.expect) ? h.expect : [h.expect], 'health.expect');
     if (expect) for (const [i, code] of expect.entries()) if (!Number.isInteger(code) || code < 100 || code > 599) c.fail(`health.expect[${i}] must be an HTTP status such as 200`);
     health = { path: h.path == null ? '/' : c.match(h.path, URL_PATH, 'health.path', 'a path such as /health'), expect };
+  }
+
+  // monitor: false (Kuma doesn't watch it, on purpose), or { name, url, expect } instead of the one worked out
+  // from hosts and health (monitorFor).
+  let monitor = null;
+  if (a.monitor === false) monitor = false;
+  else if (a.monitor != null) {
+    const mo = c.object(a.monitor, 'monitor');
+    for (const k of Object.keys(mo)) if (!['name', 'url', 'expect'].includes(k)) c.fail(`monitor: unknown key "${k}"`);
+    const expect = mo.expect == null ? null : c.list(Array.isArray(mo.expect) ? mo.expect : [mo.expect], 'monitor.expect');
+    if (expect) for (const [i, code] of expect.entries()) if (!Number.isInteger(code) || code < 100 || code > 599) c.fail(`monitor.expect[${i}] must be an HTTP status such as 200`);
+    monitor = {
+      name: mo.name == null ? null : c.text(mo.name, 'monitor.name', 80),
+      url: mo.url == null ? null : c.match(mo.url, /^https?:\/\/[^\s"'<>]+$/, 'monitor.url', 'an address such as https://music.example.com/rest/ping.view'),
+      expect,
+    };
   }
 
   // backup: false = nothing worth copying (a cache, a stateless tool); left out = not said yet.
@@ -277,12 +299,54 @@ function loadApp(path, file, { YAML, templatesDir, groups = ['admins', 'family']
     signIn,
     launcher,
     health,
+    monitor,
     backup,
     catalog,
     module,
     charlie,
     notes: a.notes == null ? '' : c.text(a.notes, 'notes', 600),
   };
+}
+
+// ── What the files make
+
+/** The app's entry on Berlina's home page, as scripts/config.mjs passes it to the app (BERLINA_APPS), or null. */
+export function launcherEntry(app) {
+  if (!app.launcher) return null;
+  const l = app.launcher;
+  return { id: app.id, name: l.name, url: l.url, description: l.description, groups: l.groups, sso: l.sso, ...(l.sameTab ? { sameTab: true } : {}), order: l.order };
+}
+
+const statuses = (codes) => (codes ? codes.map(String) : ['200-299']);
+
+/**
+ * The Uptime Kuma monitor for an app: { monitor: { name, url, accepted } } or { monitor: null, why: m(…) }.
+ * Worked out as its first address plus its health path, when that opens without Berlina's login (sign-in own,
+ * none or oidc, or a public path); Kuma follows no redirects, so a login page would read as down. Otherwise
+ * the file says where (monitor.url), or monitor: false.
+ */
+export function monitorFor(app) {
+  if (app.monitor === false) return { monitor: null, why: m('El archivo dice monitor: false.', 'The file says monitor: false.') };
+  const name = app.monitor?.name ?? app.name;
+  if (app.monitor?.url) return { monitor: { name, url: app.monitor.url, accepted: statuses(app.monitor.expect ?? app.health?.expect) } };
+  const host = app.hosts.find((h) => !h.startsWith('*.'));
+  if (!host || !app.health) return { monitor: null, why: m('No tiene dirección o comprobación de salud: pon monitor.url.', 'It has no address or health check: set monitor.url.') };
+  const path = app.health.path;
+  const open = ['own', 'none', 'oidc'].includes(app.signIn.mode) || app.signIn.public.some((p) => path.startsWith(p));
+  if (!open) return { monitor: null, why: m(`Su salud (${path}) está detrás del inicio de sesión de Berlina: pon monitor.url (una ruta pública) o monitor: false.`, `Its health (${path}) is behind Berlina's login: set monitor.url (a public path) or monitor: false.`) };
+  return { monitor: { name, url: `https://${host}${path}`, accepted: statuses(app.monitor?.expect ?? app.health.expect) } };
+}
+
+/** Two monitor addresses are the same one (https://a.example.com and https://a.example.com/ are). */
+export function sameUrl(a, b) {
+  try {
+    const x = new URL(a);
+    const y = new URL(b);
+    const p = (u) => u.pathname.replace(/\/+$/, '');
+    return x.protocol === y.protocol && x.host.toLowerCase() === y.host.toLowerCase() && p(x) === p(y) && x.search === y.search;
+  } catch {
+    return a === b;
+  }
 }
 
 // ── Facts and checks
@@ -491,9 +555,13 @@ export function evaluate(app, ctx) {
     const mineNames = ctx.containers ? ownContainers(app, ctx.containers).map((x) => x.name) : [];
     const isKuma = ctx.containers ? ownContainers(app, ctx.containers).some((x) => /uptime-kuma/.test(x.image ?? '')) : false;
     if (isKuma) notes.push(info('Kuma no puede vigilarse a sí misma: añade una comprobación desde fuera.', "Kuma can't watch itself: add a check from outside."));
+    else if (app.monitor === false) notes.push(info('Kuma no la vigila: el archivo dice monitor: false.', "Kuma doesn't watch it: the file says monitor: false."));
     else if (app.hosts.length || app.upstream) {
       if (ctx.monitors == null) unk.push(m('No se pudieron leer los monitores de Uptime Kuma.', "Couldn't read Uptime Kuma's monitors."));
-      else if (!ctx.monitors.some((mo) => monitorCovers(mo, app, ctx.ips, mineNames))) notes.push(m('Uptime Kuma no la vigila.', "Uptime Kuma doesn't check it."));
+      else if (!ctx.monitors.some((mo) => monitorCovers(mo, app, ctx.ips, mineNames))) {
+        const mf = monitorFor(app);
+        notes.push(mf.monitor ? m(`Uptime Kuma no la vigila (se añadirá: ${mf.monitor.url}).`, `Uptime Kuma doesn't check it (it will get: ${mf.monitor.url}).`) : m(`Uptime Kuma no la vigila. ${mf.why.es}`, `Uptime Kuma doesn't check it. ${mf.why.en}`));
+      }
     }
     const nothing = !claims && !t && !app.hosts.length && !app.upstream;
     const blocking = notes.filter((n) => !n.info);
@@ -540,7 +608,7 @@ export function evaluate(app, ctx) {
     const moduleOn = app.module && ctx.modulesOn?.includes(app.module);
     if (!moduleOn && !app.backup.none) {
       if (!declared && !app.backup.own) notes.push(m('El archivo no dice qué copiar (backup).', "The file doesn't say what to copy (backup)."));
-      else notes.push(m('La copia nocturna de Berlina aún no incluye apps conectadas (fase 4).', "Berlina's nightly copy doesn't include connected apps yet (phase 4)."));
+      else notes.push(m('La copia nocturna de Berlina aún no incluye apps conectadas (paso 11.4).', "Berlina's nightly copy doesn't include connected apps yet (step 11.4)."));
       if (app.backup.own) notes.push(info(`Hoy se copia por su cuenta: ${app.backup.own}`, `Copied on its own today: ${app.backup.own}`));
     }
     const blocking = notes.filter((n) => !n.info);

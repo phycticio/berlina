@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { evaluate, hostCovers, loadApps, monitorCovers, parseCaddy, parseNpm, probeTargets, autheliaFacts } from '../../scripts/apps.mjs';
+import { evaluate, hostCovers, launcherEntry, loadApps, monitorCovers, monitorFor, parseCaddy, parseNpm, probeTargets, autheliaFacts, sameUrl } from '../../scripts/apps.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const YAML = createRequire(join(root, 'app', 'package.json'))('yaml');
@@ -33,7 +33,7 @@ test('the examples in connect/examples load, and the template fills in a Bari si
   assert.deepEqual(shop.backup.paths, ['/srv/shop.example.com/app']);
   assert.equal(shop.backup.dumps[0].container, 'shop_db');
   const nav = apps.find((a) => a.id === 'navidrome');
-  assert.deepEqual(nav.launcher, { name: 'Navidrome', description: 'Music library and playlists', url: 'https://music.example.com', groups: ['admins', 'family'], sso: true });
+  assert.deepEqual(nav.launcher, { name: 'Navidrome', description: 'Music library and playlists', url: 'https://music.example.com', groups: ['admins', 'family'], sso: true, sameTab: false, order: 100 });
 });
 
 test('a bad file is a problem naming the file and field, and the others still load', () => {
@@ -133,7 +133,7 @@ test('evaluate: everything but the copy in place is level 3, with the reason', (
   assert.equal(r.level, 3);
   const prot = r.steps.find((s) => s.step === 'protected');
   assert.equal(prot.state, 'missing');
-  assert.deepEqual(prot.notes.map((n) => n.en), ["Berlina's nightly copy doesn't include connected apps yet (phase 4)."]);
+  assert.deepEqual(prot.notes.map((n) => n.en), ["Berlina's nightly copy doesn't include connected apps yet (step 11.4)."]);
 });
 
 test('evaluate: each missing piece shows up at its level', () => {
@@ -249,4 +249,81 @@ test('an address that only redirects to another of the app\'s addresses is fine,
   assert.ok(!r.steps[3].notes.some((n) => /music\.example\.org/.test(n.en)), JSON.stringify(r.steps[3].notes));
   const away = evaluate(nav, navidromeCtx({ routes: [routes[0], { ...route, redirect: 'https://elsewhere.example.net/' }] }));
   assert.ok(away.steps[1].notes.some((n) => /redirects it to https:\/\/elsewhere\.example\.net\/, outside this app/.test(n.en)));
+});
+
+test('launcherEntry: what the home page gets, in the order the files say', () => {
+  const d = dirWith({
+    'films.yaml': 'name: Films\nruns: external\nupstream: https://nas.lan:5001\nhosts: [films.example.com]\nsign_in: { mode: oidc, groups: [family] }\nlauncher: { order: 2, same_tab: true }\n',
+    'books.yaml': 'name: Books\nruns: external\nupstream: https://nas.lan:5001\nhosts: [books.example.com]\nsign_in: { mode: own }\nlauncher: { name: Library, order: 1, groups: [family] }\n',
+    'hidden.yaml': 'name: Hidden\nruns: external\nupstream: https://nas.lan:5001\nhosts: [h.example.com]\nsign_in: { mode: own }\nlauncher: false\n',
+    'bad.yaml': 'name: Bad\nruns: external\nupstream: https://nas.lan:5001\nhosts: [b.example.com]\nsign_in: { mode: own }\nlauncher: { order: -1 }\n',
+  });
+  const { apps, problems } = loadApps(d, opts);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /bad\.yaml: launcher\.order must be a whole number/);
+  const by = Object.fromEntries(apps.map((a) => [a.id, launcherEntry(a)]));
+  assert.deepEqual(by.films, { id: 'films', name: 'Films', url: 'https://films.example.com', description: '', groups: ['admins', 'family'], sso: true, sameTab: true, order: 2 });
+  assert.deepEqual(by.books, { id: 'books', name: 'Library', url: 'https://books.example.com', description: '', groups: ['family'], sso: false, order: 1 });
+  assert.equal(by.hidden, null);
+});
+
+test('monitorFor: the first address and health path when it opens without login, else what the file says', () => {
+  const d = dirWith({
+    'site.yaml': 'name: Site\nruns: external\nupstream: https://nas.lan:5001\nhosts: [site.example.com, www.site.example.com]\nsign_in: { mode: own }\nhealth: { path: /up, expect: [200, 204] }\n',
+    'music.yaml': 'name: Music\nruns: host\nupstream: localhost:4533\nhosts: [music.example.com]\nsign_in: { mode: header, public: [/rest/] }\nhealth: /ping\n',
+    'music2.yaml': 'name: Music 2\nruns: host\nupstream: localhost:4533\nhosts: [m2.example.com]\nsign_in: { mode: header, public: [/rest/] }\nhealth: /rest/ping.view\n',
+    'money.yaml': 'name: Money\nruns: host\nupstream: localhost:8080\nhosts: [money.example.com]\nsign_in: { mode: forward-auth }\nmonitor: { name: Money (inside), url: "http://money:8080/health" }\n',
+    'quiet.yaml': 'name: Quiet\nruns: external\nupstream: https://nas.lan:5001\nhosts: [q.example.com]\nsign_in: { mode: own }\nmonitor: false\n',
+    'oops.yaml': 'name: Oops\nruns: external\nupstream: https://nas.lan:5001\nhosts: [o.example.com]\nsign_in: { mode: own }\nmonitor: { url: "ftp://o" }\n',
+  });
+  const { apps, problems } = loadApps(d, opts);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /oops\.yaml: monitor\.url/);
+  const by = Object.fromEntries(apps.map((a) => [a.id, monitorFor(a)]));
+  assert.deepEqual(by.site.monitor, { name: 'Site', url: 'https://site.example.com/up', accepted: ['200', '204'] });
+  assert.equal(by.music.monitor, null);
+  assert.match(by.music.why.en, /behind Berlina's login/);
+  assert.deepEqual(by.music2.monitor, { name: 'Music 2', url: 'https://m2.example.com/rest/ping.view', accepted: ['200-299'] });
+  assert.deepEqual(by.money.monitor, { name: 'Money (inside)', url: 'http://money:8080/health', accepted: ['200-299'] });
+  assert.equal(by.quiet.monitor, null);
+  // monitor: false is a choice: the check says so as information, not as something missing.
+  const quiet = apps.find((a) => a.id === 'quiet');
+  const { steps } = evaluate(quiet, navidromeCtx({ monitors: [], containers: [], routes: [], probes: new Map(), ips: new Map() }));
+  const watched = steps.find((s) => s.step === 'watched');
+  assert.ok(watched.notes.some((n) => n.info && /monitor: false/.test(n.en)));
+  assert.ok(sameUrl('https://A.example.com/', 'https://a.example.com'));
+  assert.ok(!sameUrl('https://a.example.com/x', 'https://a.example.com/y'));
+});
+
+test('config.mjs: the connected apps reach the home page and Kuma, berlina.yaml wins for the same app', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { cpSync, mkdirSync, symlinkSync, existsSync } = await import('node:fs');
+  const work = mkdtempSync(join(tmpdir(), 'cfg-'));
+  for (const f of ['scripts', 'modules', 'catalog', 'connect', 'authelia', 'caddy', 'compose.yaml']) if (existsSync(join(root, f))) cpSync(join(root, f), join(work, f), { recursive: true, filter: (p) => !p.includes('/generated') });
+  mkdirSync(join(work, 'app'));
+  cpSync(join(root, 'app', 'package.json'), join(work, 'app', 'package.json'));
+  symlinkSync(join(root, 'app', 'node_modules'), join(work, 'app', 'node_modules'));
+  const etc = mkdtempSync(join(tmpdir(), 'etc-'));
+  const settings = YAML.parse(readFileSync(join(root, 'berlina.example.yaml'), 'utf8'));
+  settings.launcher = [{ id: 'films', name: 'Cinema', url: 'https://films.example.com', groups: ['admins'] }];
+  settings.proxy = { type: 'caddy', tls: 'internal' };
+  settings.modules = { kuma: {} };
+  writeFileSync(join(etc, 'berlina.yaml'), YAML.stringify(settings));
+  mkdirSync(join(etc, 'apps.d'));
+  writeFileSync(join(etc, 'apps.d', 'films.yaml'), 'name: Films\nruns: external\nupstream: https://nas.lan:5001\nhosts: [films.example.com]\nsign_in: { mode: own }\nhealth: /\n');
+  writeFileSync(join(etc, 'apps.d', 'books.yaml'), 'name: Books\nruns: external\nupstream: https://nas.lan:5001\nhosts: [books.example.com]\nsign_in: { mode: own }\nlauncher: { order: 0 }\nhealth: /status\n');
+  execFileSync(process.execPath, [join(work, 'scripts', 'config.mjs'), join(etc, 'berlina.yaml')], { cwd: work, stdio: 'pipe' });
+  const env = YAML.parse(readFileSync(join(work, 'compose.override.yaml'), 'utf8')).services.app.environment;
+  const home = JSON.parse(env.BERLINA_APPS);
+  assert.equal(home[0].id, 'books', 'order 0 comes before berlina.yaml\'s entries (100)');
+  assert.equal(home.filter((a) => a.id === 'films').length, 1);
+  assert.equal(home.find((a) => a.id === 'films').name, 'Cinema');
+  assert.ok(home.every((a) => !('order' in a)));
+  const kuma = JSON.parse(readFileSync(join(work, 'modules', 'kuma', 'generated', 'setup.json'), 'utf8'));
+  const urls = kuma.monitors.map((m) => m.url);
+  assert.ok(urls.includes('https://films.example.com/'));
+  assert.ok(urls.includes('https://books.example.com/status'));
+  // A broken file stops the render, like a mistake in berlina.yaml.
+  writeFileSync(join(etc, 'apps.d', 'bad.yaml'), 'name: Bad\nruns: sometimes\n');
+  assert.throws(() => execFileSync(process.execPath, [join(work, 'scripts', 'config.mjs'), join(etc, 'berlina.yaml')], { cwd: work, stdio: 'pipe' }), /bad\.yaml: runs must be one of/);
 });
