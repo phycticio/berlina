@@ -1,5 +1,5 @@
 // Connected apps (scripts/apps.mjs): the files, the templates, the proxy parsers and the levels.
-//   node --test tests/apps/
+//   node --test tests/apps/*.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
