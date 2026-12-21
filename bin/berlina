@@ -22,6 +22,8 @@
 #                                              what on the server no file describes yet; changes nothing
 #   sudo berlina apps kuma [--dry-run]         adds the connected apps' monitors to an Uptime Kuma Berlina doesn't run
 #                                              (kuma: in the settings; with the kuma module, `berlina install` does it)
+#   sudo berlina apps backups ID               a connected app's copies in the nightly backup
+#   sudo berlina apps restore ID FOLDER [--snapshot S]   one of them into an empty folder (the app is never touched)
 #
 # Where things are:
 #   /opt/berlina                 this release's code and the files generated from the settings
@@ -769,7 +771,10 @@ cmd_apps() { # connected apps (scripts/apps.mjs)
   local action="${1:-check}"; shift || true
   # An Uptime Kuma Berlina doesn't run (kuma: in the settings): add the connected apps' monitors it lacks.
   [ "$action" = kuma ] && { bash "$CODE/scripts/kuma-sync.sh" "$@"; return; }
-  [ "$action" = check ] || die "$(t 'Uso: berlina apps check [--json] [--all] | berlina apps kuma [--dry-run]' 'Usage: berlina apps check [--json] [--all] | berlina apps kuma [--dry-run]')"
+  # Their copies, in Berlina's nightly backup (scripts/lib/lifecycle.sh): list them, or one into an empty folder.
+  [ "$action" = backups ] && { cmd_apps_backups "$@"; return; }
+  [ "$action" = restore ] && { cmd_apps_restore "$@"; return; }
+  [ "$action" = check ] || die "$(t 'Uso: berlina apps check [--json] [--all] | kuma [--dry-run] | backups ID | restore ID CARPETA' 'Usage: berlina apps check [--json] [--all] | kuma [--dry-run] | backups ID | restore ID FOLDER')"
   local img; img=$(app_image)
   local run=(docker run --rm --user 0 --network none -e "BERLINA_LANG=$UI_LANG" -v "$CODE:/work:ro" -v "$ETC:$ETC:ro" --entrypoint node)
   # What to probe comes from the files; the probes run here on the host (scripts/apps-facts.sh, read-only), and
@@ -777,7 +782,7 @@ cmd_apps() { # connected apps (scripts/apps.mjs)
   # The facts first, then the container that reads them: started alongside, it would see itself running.
   local targets=() facts
   mapfile -t targets < <("${run[@]}" "$img" /work/scripts/apps-check.mjs --settings "$SETTINGS" --targets)
-  facts=$(bash "$CODE/scripts/apps-facts.sh" "${targets[@]}")
+  facts=$(bash "$CODE/scripts/apps-facts.sh" --status "$CONTROL/status" "${targets[@]}")
   printf '%s\n' "$facts" | "${run[@]}" -i "$img" /work/scripts/apps-check.mjs --settings "$SETTINGS" --facts - "$@"
 }
 

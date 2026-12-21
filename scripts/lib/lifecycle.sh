@@ -6,6 +6,7 @@
 # Caddy's certificates), copied consistently while running (scripts/snapshot.mjs); /etc/berlina (settings,
 # answers); the secrets; release.env; each module's volumes (BERLINA_BACKUP_VOLUMES) and dumps (its hooks/backup.sh,
 # e.g. Charlie's database). Not the drives: their files go in snapshots of their own (backup.drives).
+# Connected apps (apps.d/, docs/connected-apps.md) get a snapshot each, tagged app:<id> (backup_connected_apps).
 
 VOLUMES=(app_data authelia_data authelia_users caddy_data)
 RESTIC_IMAGE=restic/restic:0.18.1
@@ -90,6 +91,8 @@ cmd_backup() {
   restic_ready
   restic_run -v "$staging:/berlina:ro" -- backup /berlina --host "$host" --tag berlina --quiet
   ok "$(t 'Ajustes, secretos y datos de Berlina' "Berlina's settings, secrets and data")"
+  local apps_failed=0
+  backup_connected_apps "$host" || apps_failed=$?
   IFS=':' read -ra entries <<<"${BACKUP_DRIVES:-}"
   for entry in "${entries[@]}"; do
     [ -n "$entry" ] || continue
@@ -106,17 +109,117 @@ cmd_backup() {
   rm -rf "$staging"
   printf '{"last_ok":"%s","repository":"%s","seconds":%d}\n' "$(date -u +%FT%TZ)" "$BACKUP_REPO" $((SECONDS - started)) >"$CONTROL/status/backup.json"
   recovery_kit
-  kuma_push
+  if [ "$apps_failed" = 0 ]; then kuma_push; else kuma_push down "$apps_failed connected app(s) not fully copied"; fi
   ok "$(t 'Hecho en' 'Done in') $((SECONDS - started)) s"
 }
 
-kuma_push() { # tells Uptime Kuma's "backups" monitor that tonight's backup worked (it alerts when one is missing)
-  local token="$CONTROL/secrets/kuma/backup-push.token" host opts=()
+# ---------------------------------------------------------------- connected apps
+
+backup_connected_apps() { # HOST: a restic snapshot per connected app (tag app:<id>); returns how many weren't fully copied
+  # What to take comes from the apps' files (scripts/apps-backup-plan.mjs, in Berlina's image); dumps run inside the
+  # app's container (`docker exec`), volumes and folders are mounted read-only into restic's container. Nothing of
+  # the app is stopped or changed. How each went: $CONTROL/status/apps-backup.tsv (berlina apps check reads it).
+  local host="$1" plan err staging="$CONTROL/backup-staging-apps" status="$CONTROL/status/apps-backup.tsv"
+  [ -d "$ETC/apps.d" ] || return 0
+  local rc=0 err; err=$(mktemp)
+  plan=$(docker run --rm --user 0 --network none -v "$CODE:/work:ro" -v "$ETC:$ETC:ro" --entrypoint node "$(app_image)" \
+    /work/scripts/apps-backup-plan.mjs --settings "$SETTINGS" 2>"$err") || rc=$?
+  # 1: some files have a mistake (the others are still copied); anything else: no plan at all, which is a failure.
+  if [ "$rc" -gt 1 ]; then
+    warn "$(t 'Apps conectadas: no se pudo leer qué copiar' "Connected apps: couldn't work out what to copy") ($(grep -m1 -E 'Error|\[apps\]' "$err" | cut -c1-160))"
+    rm -f "$err"; return 1
+  fi
+  while IFS= read -r l; do [ -n "$l" ] && warn "$(t 'Apps conectadas' 'Connected apps'): ${l#\[apps\] }"; done <"$err"
+  rm -f "$err"
+  [ -n "$plan" ] || return "$rc"
+  local ids id kind a b c d failed=0 now new
+  ids=$(awk -F'\t' '$1 == "app" {print $2}' <<<"$plan")
+  now=$(date -u +%FT%TZ)
+  new=$(mktemp)
+  for id in $ids; do
+    local mounts=() problems=() parts=0
+    rm -rf "$staging"; mkdir -p "$staging/dumps"; chmod 700 "$staging"
+    while IFS=$'\t' read -r kind a b c d; do
+      [ "$a" = "$id" ] || continue
+      case $kind in
+        volume)
+          if docker volume inspect "$b" >/dev/null 2>&1; then mounts+=(-v "$b:/apps/$id/volumes/$b:ro"); parts=$((parts + 1))
+          else problems+=("volume $b is missing"); fi ;;
+        path)
+          [[ $b == "~/"* ]] && b="$HOME/${b#\~/}"
+          if [ ! -e "$b" ]; then problems+=("$b is missing")
+          elif [ -d "$b" ] && [ -n "$(ls -A "$b" 2>/dev/null | head -1)" ] && [ -z "$(docker run --rm --network none -v "$b:/x:ro" --entrypoint sh "$(app_image)" -c 'ls -A /x | head -1' 2>/dev/null)" ]; then
+            # On a Mac, Docker only sees the folders Colima shares: an unshared one would look empty.
+            problems+=("$b is not visible to Docker")
+          else mounts+=(-v "$b:/apps/$id/paths$b:ro"); parts=$((parts + 1)); fi ;;
+        dump)
+          if [ "$(docker inspect -f '{{.State.Running}}' "$b" 2>/dev/null)" != true ]; then problems+=("container $b is not running")
+          elif docker exec -i "$b" sh -c "$(printf '%s' "$d" | base64 --decode)" >"$staging/dumps/$c" 2>"$staging/dumps/.err" </dev/null && [ -s "$staging/dumps/$c" ]; then parts=$((parts + 1))
+          else problems+=("dump $c from $b failed: $(tail -1 "$staging/dumps/.err" | tr -d '\t' | cut -c1-120)"); rm -f "$staging/dumps/$c"; fi
+          rm -f "$staging/dumps/.err" ;;
+      esac
+    done <<<"$plan"
+    local state=ok last="$now" msg=""
+    if [ "$parts" -gt 0 ] && restic_run -v "$staging/dumps:/apps/$id/dumps:ro" "${mounts[@]}" -- backup "/apps/$id" --host "$host" --tag "app:$id" --quiet; then
+      [ ${#problems[@]} -eq 0 ] || state=partial
+    else
+      state=failed; [ "$parts" -gt 0 ] && problems+=("restic could not save it")
+    fi
+    if [ "$state" != ok ]; then
+      failed=$((failed + 1))
+      msg=$(IFS=';'; printf '%s' "${problems[*]}" | tr '\t\n' '  ' | cut -c1-300)
+      last=$(awk -F'\t' -v id="$id" '$1 == id {print $2}' "$status" 2>/dev/null || true)   # the last good copy stays the last good one
+      warn "$(t "App $id: copia incompleta" "App $id: copy incomplete") ($msg)"
+    else ok "$(t 'App conectada' 'Connected app') $id"; fi
+    printf '%s\t%s\t%s\t%s\n' "$id" "$last" "$state" "$msg" >>"$new"
+  done
+  rm -rf "$staging"
+  mkdir -p "$(dirname "$status")"; mv "$new" "$status"; chmod 644 "$status"
+  return $((failed + rc))   # a file with a mistake: that app wasn't copied either
+}
+
+cmd_apps_restore() { # ID DEST [--snapshot S]: an app's copy into an empty folder (the app itself is never touched)
+  need_root apps
+  local id="${1:-}" dest="${2:-}" snap=latest
+  [ -n "$id" ] && [ -n "$dest" ] || die "sudo berlina apps restore ID $(t 'CARPETA' 'FOLDER') [--snapshot S]"
+  shift 2
+  while [ $# -gt 0 ]; do case "$1" in --snapshot) snap=$2; shift 2 ;; *) die "$1?" ;; esac; done
+  [[ $id =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "$(t "$id no es un id de app" "$id is not an app id")"
+  load_config_env
+  mkdir -p "$dest"
+  [ -z "$(ls -A "$dest")" ] || die "$(t "$dest no está vacío" "$dest is not empty")"
+  local out rc=0
+  out=$(restic_run -v "$dest:/restore" -- restore "$snap" --tag "app:$id" --target /restore --include "/apps/$id" --quiet 2>&1) || rc=$?
+  if [ "$rc" != 0 ]; then
+    # A folder that doesn't keep owners (on a Mac, Colima's shares refuse chown): every file is there, only its
+    # owner isn't kept. Any other error stops here.
+    if ! grep -q 'ignoring error' <<<"$out" || grep 'ignoring error' <<<"$out" | grep -qv 'lchown'; then
+      printf '%s\n' "$out" | tail -5; die "$(t 'No se pudo recuperar la copia' "Couldn't restore the copy")"
+    fi
+    warn "$(t 'Los archivos no conservan su propietario (esta carpeta no lo permite)' "The files don't keep their owner (this folder doesn't allow it)")"
+  fi
+  [ -d "$dest/apps/$id" ] || die "$(t "No hay ninguna copia de $id" "There is no copy of $id")"
+  mv "$dest/apps/$id"/* "$dest"/ 2>/dev/null || true
+  rm -rf "$dest/apps"
+  ok "$(t 'Recuperado en' 'Restored into') $dest: dumps/ ($(t 'volcados' 'dumps')), volumes/, paths/ ($(t 'carpetas, con su ruta' 'folders, under their path'))"
+  echo "  $(t 'Para volver a ponerlo en marcha, sigue docs/connected-apps.md (Berlina no toca la app).' "To put it back, follow docs/connected-apps.md (Berlina doesn't touch the app).")"
+}
+
+cmd_apps_backups() { # ID: the app's copies
+  need_root apps
+  local id="${1:-}"
+  [[ $id =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "sudo berlina apps backups ID"
+  load_config_env
+  restic_run -- snapshots --tag "app:$id" --compact
+}
+
+kuma_push() { # [down MESSAGE]: tells Uptime Kuma's "backups" monitor how tonight's backup went (it alerts when one is missing or down)
+  local token="$CONTROL/secrets/kuma/backup-push.token" host opts=() status=${1:-up} msg=${2:-OK}
   [ -n "${KUMA_URL:-}" ] && [ -s "$token" ] || return 0
   host=${KUMA_URL#https://}
   [ "${BERLINA_PROXY_TLS:-}" = internal ] && opts+=(--cacert "$CONTROL/secrets/caddy/root.crt")
   # Through Caddy on this machine: the push address needs no login, and DNS may not know the name here.
-  if curl -fsS -m 20 "${opts[@]}" --resolve "$host:443:127.0.0.1" -o /dev/null "$KUMA_URL/api/push/$(cat "$token")?status=up&msg=OK"; then
+  if curl -fsS -m 20 "${opts[@]}" --resolve "$host:443:127.0.0.1" -o /dev/null -G --data-urlencode "status=$status" --data-urlencode "msg=$msg" "$KUMA_URL/api/push/$(cat "$token")"; then
     ok "$(t 'Avisado a Uptime Kuma' 'Uptime Kuma told')"
   else warn "$(t 'No pude avisar a Uptime Kuma de la copia' "Couldn't tell Uptime Kuma about the backup")"; fi
 }

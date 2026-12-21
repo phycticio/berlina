@@ -1,7 +1,8 @@
 #!/bin/bash
 # Berlina's whole lifecycle on one clean Ubuntu 24.04 machine, as root (PLAN-product.md, phase 4):
 #   install 0.2.0 → data (a person, a file, the admin's TOTP) → update to 0.2.1 → a broken 0.2.2 rolls back by
-#   itself → doctor, backup, support bundle → uninstall --purge → install 0.2.1 from the backup → everything back.
+#   itself → doctor, backup (with a connected app: its volume, folder and dump), support bundle → uninstall --purge →
+#   install 0.2.1 from the backup → everything back.
 # Needs: $REL/v0.2.0, v0.2.1, v0.2.2 (scripts/release.sh; 0.2.2's image doesn't start), $IMAGES (a docker save of
 # berlina-app:0.2.0, :0.2.1 and :0.2.2), the test names in /etc/hosts, and a mounted drive at /mnt/media.
 #   sudo REL=/tmp/rel IMAGES=/tmp/rel/images.tar bash tests/install/lifecycle.sh
@@ -59,11 +60,42 @@ grep -q "0.2.1" /tmp/t4.log || true
 [ "$(version)" = 0.2.1 ] && healthy && [[ $(users) == *pat* ]] && pass "back on 0.2.1, healthy, pat still there"
 [ -d /opt/berlina.failed ] && pass "the failed release kept in /opt/berlina.failed"
 
-echo "== 5. doctor, backup, support bundle"
+echo "== 5. doctor, backup (and a connected app's copy), support bundle"
 berlina doctor >/tmp/t5.log 2>&1 || { cat /tmp/t5.log; fail "doctor"; }
 pass "doctor: no problems"
+# A connected app (apps.d/): a volume, a folder and a database dump made inside its container, plus a volume that
+# isn't there, so its first copy is partial.
+IMG=$(docker inspect -f '{{.Config.Image}}' berlina_app)
+docker volume create demo_data >/dev/null
+docker run --rm --user 0 -v demo_data:/d --entrypoint sh "$IMG" -c 'echo volume-ok >/d/v.txt'
+docker run -d --name demo-db --label com.docker.compose.project=demo -e DEMO_WORD=dump-ok --entrypoint sh "$IMG" -c 'sleep infinity' >/dev/null
+mkdir -p /srv/demo/app && echo folder-ok >/srv/demo/app/f.txt
+mkdir -p /etc/berlina/apps.d
+cat >/etc/berlina/apps.d/demo.yaml <<'EOF'
+name: Demo
+runs: compose
+compose_project: demo
+upstream: http://127.0.0.1:9
+backup:
+  volumes: [demo_data, demo_gone]
+  paths: [/srv/demo/app]
+  dumps: [{ container: demo-db, command: 'echo "$DEMO_WORD"', file: db.sql }]
+EOF
 berlina backup >/tmp/t5b.log 2>&1 || { cat /tmp/t5b.log; fail "backup"; }
 pass "backup"
+ST=/var/lib/berlina/status/apps-backup.tsv
+[ "$(cut -f3 $ST)" = partial ] && grep -q 'volume demo_gone is missing' $ST && [ -z "$(cut -f2 $ST)" ] \
+  && pass "a missing volume makes the app's copy partial, said in status/apps-backup.tsv" || { cat $ST /tmp/t5b.log; fail "status: $(cat $ST)"; }
+berlina apps restore demo /mnt/demo-restore >/tmp/t5r.log 2>&1 || { cat /tmp/t5r.log; fail "apps restore"; }
+[ "$(cat /mnt/demo-restore/volumes/demo_data/v.txt)" = volume-ok ] && [ "$(cat /mnt/demo-restore/paths/srv/demo/app/f.txt)" = folder-ok ] && [ "$(cat /mnt/demo-restore/dumps/db.sql)" = dump-ok ] \
+  && pass "apps restore: the volume, the folder and the dump (its \$VARIABLE expanded in the container) into an empty folder" || { find /mnt/demo-restore | head -20; fail "restored files"; }
+if berlina apps restore demo /mnt/demo-restore >/dev/null 2>&1; then fail "apps restore into a folder that isn't empty"; fi
+sed -i 's/\[demo_data, demo_gone\]/[demo_data]/' /etc/berlina/apps.d/demo.yaml
+berlina backup >/tmp/t5c.log 2>&1 || { cat /tmp/t5c.log; fail "backup again"; }
+[ "$(cut -f3 $ST)" = ok ] && [ -n "$(cut -f2 $ST)" ] && pass "fixed, the next copy is ok, with its date" || fail "status: $(cat $ST)"
+[ "$(berlina apps backups demo | grep -cE '^[0-9a-f]{8} ')" -ge 2 ] && pass "apps backups lists its two copies" || { berlina apps backups demo; fail "apps backups"; }
+jq -e '.apps[] | select(.id == "demo") | .steps[] | select(.step == "protected") | .notes | all(test("copy|copia") | not)' <<<"$(berlina apps check --json --lang en)" >/dev/null \
+  && pass "apps check: nothing missing about its copy" || { berlina apps check; fail "apps check still asks for a copy"; }
 berlina support-bundle >/tmp/t5c.log 2>&1 || fail "support bundle"
 B=$(ls -t /var/lib/berlina/support-*.tar.gz | head -1); mkdir -p /tmp/sb && tar -xzf "$B" -C /tmp/sb
 if grep -rqF "$(cat /var/lib/berlina/secrets/backup/restic.password)" /tmp/sb || grep -rqF "$(cat /root/admin.pw)" /tmp/sb; then fail "a secret is in the support bundle"; fi

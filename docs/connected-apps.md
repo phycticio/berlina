@@ -5,10 +5,10 @@ program installed on the machine itself (Jellyfin on a Mac, say), a NAS down the
 install or run them to look after them. Describe each one in a file, and Berlina can tell how far it already looks
 after it and what's missing.
 
-**Today** Berlina uses the files for four things: `berlina apps check` (how far it looks after each app; it changes
-nothing), its home page (each app's entry, below), Uptime Kuma (a monitor for each app) and its sign-in (who may open
-each app, below). Next, the same files will copy the apps every night and publish them through its own proxy
-(PLAN-product.md, phase 11).
+**Today** Berlina uses the files for five things: `berlina apps check` (how far it looks after each app; it changes
+nothing), its home page (each app's entry, below), Uptime Kuma (a monitor for each app), its sign-in (who may open
+each app, below) and its nightly copy (each app's data, below). Next, the same files will publish them through its
+own proxy (PLAN-product.md, phase 11).
 
 ## Where the files go
 
@@ -76,6 +76,7 @@ backup:
   dumps:                              # a command run inside a container whose output is the copy
     - { container: example_db, command: pg_dumpall -U postgres, file: example.sql }
   own: its own nightly job            # how it's copied today outside Berlina (information only)
+# (all three go in Berlina's nightly copy: below)
 # backup: false                       # nothing worth copying (a cache, a tool that keeps nothing)
 charlie:                              # what it adds to Charlie, if anything (information for now)
   mcp: [{ name: music, url: http://music-mcp:8080/mcp }]
@@ -160,6 +161,38 @@ For the others, give `monitor.url` (a public path, or an address Kuma reaches in
 
 Either way a monitor is only added: Kuma's monitors with the same name or address are left as they are, and none is
 ever changed or removed, so monitors made by hand stay. `berlina apps check` says which apps still lack one.
+
+## In the nightly copy
+
+With Berlina's backups set up (`backup.repository` in `berlina.yaml`, [maintenance](maintenance.md)), each app's
+`backup:` goes in the nightly copy, after Berlina's own, as a snapshot of its own (tagged `app:<id>`), kept like the
+rest (7 daily, 4 weekly, 12 monthly):
+
+- `dumps`: the command runs inside the running container (`docker exec`, with that container's environment, so
+  `$POSTGRES_USER` and the like work) and its output is the copy. Use the database's own dump tool: copying a
+  database's files while it runs can give a copy that doesn't open.
+- `volumes` and `paths`: read as they are, mounted read-only. Nothing of the app is stopped or changed.
+
+Apps with `backup: false`, and apps a Berlina module runs (its own backup has them), are left out. A missing volume
+or folder, a stopped container or a dump that fails makes that app's copy *partial*: the rest is still copied,
+`berlina backup` says what's wrong, Uptime Kuma's backups monitor turns red, and `berlina apps check` shows it until
+a copy works. `berlina apps check` counts a copy that worked in the last two days.
+
+On a Mac, Docker only sees the folders Colima shares (your home folder, and the disks given to it at install): a
+folder outside them is reported as "not visible to Docker" rather than copied empty.
+
+To get a copy back, into an empty folder (Berlina never touches the app itself):
+
+```sh
+sudo berlina apps backups navidrome                    # its copies
+sudo berlina apps restore navidrome /srv/restore       # the latest; --snapshot ID for another
+```
+
+The folder then holds `dumps/` (each dump file), `volumes/<volume>/` and `paths/<the folder's own path>/`. Putting
+them back is the app's business, with the app stopped: load the dump with the database's own tool (for example
+`docker exec -i example_db psql -U postgres < /srv/restore/dumps/example.sql`), copy a volume back with
+`docker run --rm -v navidrome_db:/dst -v /srv/restore/volumes/navidrome_db:/src alpine cp -a /src/. /dst/`, and
+copy folders back with `cp -a` or `rsync -a`.
 
 ## berlina apps check
 

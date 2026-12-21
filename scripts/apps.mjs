@@ -10,6 +10,8 @@
 //                            doesn't run), or why it has none
 //   autheliaFor(app)         its rules, OIDC policy and client in Authelia's configuration (scripts/config.mjs)
 //   evaluate(app, ctx)       how far Berlina already looks after an app: the integration level and what's missing
+//   backupPlan(apps, on)     what Berlina's nightly copy takes from each app (scripts/apps-backup-plan.mjs)
+//   parseBackupStatus(text)  how each app's last copy went (status/apps-backup.tsv, written by `berlina backup`)
 //   parseNpm(lines)          Nginx Proxy Manager's proxy hosts from the lines scripts/apps-facts.sh sends
 //   parseCaddy(text)         the routes in caddy/generated/Caddyfile
 //
@@ -591,7 +593,9 @@ const hostOf = (url) => {
 
 /**
  * How far Berlina already looks after one app. ctx: { launcher, routes, proxyType, probes (Map "K target" ->
- * {code, location}), monitors, authelia, signInHosts, modulesOn, containers, ips (Map ip -> container) };
+ * {code, location}), monitors, authelia, signInHosts, modulesOn, containers, ips (Map ip -> container),
+ * backup: { on (Berlina's nightly copy is set up), apps (parseBackupStatus: Map id -> its last copy, or null when
+ * unreadable), now (ms, for tests) } };
  * any fact can be null when it couldn't be read (then that step is "unknown").
  * Returns { level, steps: [{ step, state: ok|na|missing|unknown, notes: [m(es, en)] }] }.
  */
@@ -714,7 +718,8 @@ export function evaluate(app, ctx) {
     const moduleOn = app.module && ctx.modulesOn?.includes(app.module);
     if (!moduleOn && !app.backup.none) {
       if (!declared && !app.backup.own) notes.push(m('El archivo no dice qué copiar (backup).', "The file doesn't say what to copy (backup)."));
-      else notes.push(m('La copia nocturna de Berlina aún no incluye apps conectadas (paso 11.4).', "Berlina's nightly copy doesn't include connected apps yet (step 11.4)."));
+      else if (!declared) notes.push(m('El archivo solo dice cómo se copia por su cuenta: di qué copiar (backup.volumes, paths o dumps) para la copia de Berlina.', "The file only says how it's copied on its own: say what to copy (backup.volumes, paths or dumps) for Berlina's copy."));
+      else notes.push(...backupNotes(app.id, ctx.backup));
       if (app.backup.own) notes.push(info(`Hoy se copia por su cuenta: ${app.backup.own}`, `Copied on its own today: ${app.backup.own}`));
     }
     const blocking = notes.filter((n) => !n.info);
@@ -733,6 +738,50 @@ export function evaluate(app, ctx) {
     else break;
   }
   return { level, steps };
+}
+
+// Berlina's nightly copy and an app: a copy that worked in the last two days counts.
+function backupNotes(id, b) {
+  if (!b?.on) return [m('La copia nocturna de Berlina no está configurada (backup en berlina.yaml).', "Berlina's nightly copy isn't set up (backup in berlina.yaml).")];
+  if (b.apps == null) return [m('No se pudo leer cómo fue la última copia (status/apps-backup.tsv).', "Couldn't read how the last copy went (status/apps-backup.tsv).")];
+  const last = b.apps.get(id);
+  if (!last) return [m('Aún no está en ninguna copia: entra en la próxima copia nocturna.', "Not in any copy yet: the next nightly copy takes it.")];
+  const notes = [];
+  if (last.state !== 'ok') notes.push(m(`La última copia falló en parte: ${last.message}`, `The last copy partly failed: ${last.message}`));
+  const age = last.lastOk ? ((b.now ?? Date.now()) - Date.parse(last.lastOk)) / 86400000 : Infinity;
+  if (!(age <= 2)) notes.push(m(last.lastOk ? `Su última copia buena es del ${last.lastOk.slice(0, 10)}.` : 'Ninguna copia suya ha salido bien todavía.', last.lastOk ? `Its last good copy is from ${last.lastOk.slice(0, 10)}.` : 'No copy of it has worked yet.'));
+  else if (last.state !== 'ok') notes.push(info(`Última copia buena: ${last.lastOk.slice(0, 10)}.`, `Last good copy: ${last.lastOk.slice(0, 10)}.`));
+  return notes;
+}
+
+/**
+ * What Berlina's nightly copy takes from each app, as rows (scripts/apps-backup-plan.mjs prints them tab-separated):
+ * ['app', id], ['volume', id, volume], ['path', id, path], ['dump', id, container, file, command in base64].
+ * Left out: backup: false, nothing named, and apps a module that is on runs (the module's own backup has them).
+ */
+export function backupPlan(apps, modulesOn = []) {
+  const rows = [];
+  for (const a of apps) {
+    const b = a.backup;
+    if (b.none || (a.module && modulesOn.includes(a.module))) continue;
+    if (!b.volumes.length && !b.paths.length && !b.dumps.length) continue;
+    rows.push(['app', a.id]);
+    for (const v of b.volumes) rows.push(['volume', a.id, v]);
+    for (const p of b.paths) rows.push(['path', a.id, p]);
+    for (const d of b.dumps) rows.push(['dump', a.id, d.container, d.file, Buffer.from(d.command).toString('base64')]);
+  }
+  return rows;
+}
+
+/** status/apps-backup.tsv (id, last good copy, ok|partial|failed, what went wrong) → Map id -> { lastOk, state, message }. */
+export function parseBackupStatus(text) {
+  const apps = new Map();
+  for (const line of String(text ?? '').split('\n')) {
+    const [id, lastOk, state, message] = line.split('\t');
+    if (!id || !/^[a-z0-9][a-z0-9-]*$/.test(id) || !['ok', 'partial', 'failed'].includes(state)) continue;
+    apps.set(id, { lastOk: /^\d{4}-\d\d-\d\dT/.test(lastOk ?? '') ? lastOk : null, state, message: message ?? '' });
+  }
+  return apps;
 }
 
 function sameUpstream(routeUp, fileUp, ips) {

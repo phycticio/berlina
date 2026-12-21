@@ -16,7 +16,7 @@ import { createRequire } from 'node:module';
 import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { LEVELS, autheliaFacts, evaluate, hostCovers, loadApps, monitorCovers, ownContainers, parseCaddy, parseNpm, probeTargets } from './apps.mjs';
+import { LEVELS, autheliaFacts, evaluate, hostCovers, loadApps, monitorCovers, ownContainers, parseBackupStatus, parseCaddy, parseNpm, probeTargets } from './apps.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 let YAML;
@@ -67,6 +67,8 @@ if (flag('--targets')) {
 // ── The facts
 let factsText = null;
 const factsScript = join(root, 'scripts', 'apps-facts.sh');
+// Where `berlina backup` says how each app's copy went (server.control_dir/status).
+const statusArgs = typeof cfg.server?.control_dir === 'string' ? ['--status', `${cfg.server.control_dir.replace(/\/+$/, '')}/status`] : [];
 const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 let where = hostname();
 if (opt('--facts')) {
@@ -75,18 +77,20 @@ if (opt('--facts')) {
 } else if (!flag('--no-probe')) {
   const ssh = opt('--ssh') ?? (flag('--local') ? null : cfg.server?.ssh ?? null);
   const run = ssh
-    ? spawnSync('ssh', ['-o', 'BatchMode=yes', ssh, `bash -s -- ${targets.map(shq).join(' ')}`], { input: readFileSync(factsScript), encoding: 'utf8', maxBuffer: 64 << 20, timeout: 600_000 })
-    : spawnSync('bash', [factsScript, ...targets], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: 600_000 });
+    ? spawnSync('ssh', ['-o', 'BatchMode=yes', ssh, `bash -s -- ${[...statusArgs, ...targets].map(shq).join(' ')}`], { input: readFileSync(factsScript), encoding: 'utf8', maxBuffer: 64 << 20, timeout: 600_000 })
+    : spawnSync('bash', [factsScript, ...statusArgs, ...targets], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: 600_000 });
   if (run.status !== 0) die(`couldn't read the server's facts${ssh ? ` over ssh (${ssh})` : ''}: ${(run.stderr || run.error?.message || '').trim().split('\n').pop()}`);
   factsText = run.stdout;
   if (ssh) where = ssh;
 }
 
-const facts = { containers: null, proxyType: null, npm: [], monitors: null, probes: null };
+const facts = { containers: null, proxyType: null, npm: [], monitors: null, probes: null, appBackups: null };
 if (factsText != null) {
   facts.containers = [];
   facts.probes = new Map();
   let kuma = 'ok';
+  const backupLines = [];
+  let backupState = null;
   for (const line of factsText.split('\n')) {
     const [kind, ...f] = line.split('\t');
     if (kind === 'container') {
@@ -102,8 +106,11 @@ if (factsText != null) {
     else if (kind === 'probe') {
       const [k, target, code, location] = f;
       facts.probes.set(`${k} ${target}`, { code, location: location ?? '' });
-    }
+    } else if (kind === 'appbackup') backupLines.push(f.join('\t'));
+    else if (kind === 'appbackups') backupState = f[0];
   }
+  // No status file yet: no app has been copied (an empty map); unreadable, or not asked: unknown (null).
+  if (backupLines.length || backupState === 'none') facts.appBackups = parseBackupStatus(backupLines.join('\n'));
   if (kuma === 'none') facts.monitors = [];
   else if (kuma === 'unreadable') facts.monitors = null;
   else facts.monitors ??= [];
@@ -166,6 +173,7 @@ const ctx = {
   authelia,
   signInHosts,
   modulesOn: Object.keys(cfg.modules ?? {}),
+  backup: { on: cfg.backup?.repository != null, apps: facts.appBackups },
   containers: facts.containers,
   ips,
 };

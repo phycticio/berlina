@@ -11,8 +11,10 @@ release notes say how, and `berlina update` handles it.
   published, watched, protected and copied, managed), what's missing, and what on the server no file describes yet;
   it changes nothing. Each app also gets its entry on Berlina's home page (`launcher`, with `order` and `same_tab`)
   and a monitor in Uptime Kuma: Berlina's own Kuma at install, or a Kuma Berlina doesn't run (`kuma:` in
-  `berlina.yaml`) with `sudo berlina apps kuma`. Monitors are only added, never changed or removed. See
-  [docs/connected-apps.md](docs/connected-apps.md).
+  `berlina.yaml`) with `sudo berlina apps kuma`. Monitors are only added, never changed or removed. And each app's
+  `backup:` (database dumps made inside its container, Docker volumes, folders) goes in Berlina's nightly copy as a
+  snapshot of its own; `sudo berlina apps restore ID FOLDER` gets one back into an empty folder, never over the app.
+  A partial copy turns Uptime Kuma's backups monitor red. See [docs/connected-apps.md](docs/connected-apps.md).
 - Fixed: an admin's "Confirm it's you" before a risky change (people, app access, containers…) asked for the
   password or passkey again and again and never came back. Berlina asked Authelia for `max_age=0`, which Authelia
   4.39 treats as "always sign in again"; it now asks with `prompt=login` only.
