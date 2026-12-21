@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 node scripts/config.mjs
 . scripts/lib/config.sh
-config_need BERLINA_SSH BERLINA_DIR
+config_need BERLINA_SSH BERLINA_DIR BERLINA_CONTROL
 
 # Authelia reads its configuration only at start, and the file is mounted, so a changed file needs a restart.
 # Its login sessions are kept in memory: a restart signs people out of the apps behind Berlina's login
@@ -21,7 +21,16 @@ rsync -a --delete \
 
 ssh "$BERLINA_SSH" "export PATH=/Applications/Docker.app/Contents/Resources/bin:/opt/homebrew/bin:\$PATH
   set -e; cd '$BERLINA_DIR'
-  if [ '$BERLINA_PLATFORM' = linux ]; then sudo bash scripts/install-host-jobs.sh; else bash scripts/install-host-jobs.sh; fi
+  if [ '$BERLINA_PLATFORM' = linux ]; then su=sudo; etc=/etc/berlina; else su=; etc='$BERLINA_CONTROL/etc'; fi
+  # bin/berlina (backup, restore, apps…) reads the settings where an installed Berlina keeps them: <control_dir>/etc
+  # on a Mac, /etc/berlina on Linux. A server deployed from here gets berlina.yaml and apps.d/ copied there each time.
+  mkdir -p apps.d; \$su mkdir -p \"\$etc/apps.d\"; \$su cp berlina.yaml \"\$etc/berlina.yaml\"
+  \$su rsync -a --delete apps.d/ \"\$etc/apps.d/\"
+  # Secrets the settings now need (restic's password once backup.repository is set, a new OIDC client's): made
+  # once, never overwritten. Only the names of new ones are printed; a failure stops the deploy.
+  secrets=\$(\$su bash scripts/gen-secrets.sh) || { echo \"\$secrets\"; exit 1; }
+  printf '%s\n' \"\$secrets\" | grep '^create' || true
+  \$su bash scripts/install-host-jobs.sh
   # Photo preview cache (previews.dir in berlina.yaml); it is on a drive that must be there for this to work.
   if [ -n '$BERLINA_PREVIEW_DIR' ]; then mkdir -p '$BERLINA_PREVIEW_DIR'; fi
   docker compose build app
