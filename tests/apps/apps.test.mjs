@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluate, hostCovers, launcherEntry, loadApps, monitorCovers, monitorFor, parseCaddy, parseNpm, probeTargets, autheliaFacts, autheliaFor, publicResource, sameUrl } from '../../scripts/apps.mjs';
+import { backupPlan, parseBackupStatus } from '../../scripts/apps.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const YAML = createRequire(join(root, 'app', 'package.json'))('yaml');
@@ -133,7 +134,43 @@ test('evaluate: everything but the copy in place is level 3, with the reason', (
   assert.equal(r.level, 3);
   const prot = r.steps.find((s) => s.step === 'protected');
   assert.equal(prot.state, 'missing');
-  assert.deepEqual(prot.notes.map((n) => n.en), ["Berlina's nightly copy doesn't include connected apps yet (step 11.4)."]);
+  assert.deepEqual(prot.notes.map((n) => n.en), ["Berlina's nightly copy isn't set up (backup in berlina.yaml)."]);
+});
+
+test('evaluate: the nightly copy counts when it worked in the last two days', () => {
+  const { apps } = loadApps(join(root, 'connect', 'examples'), opts);
+  const nav = apps.find((a) => a.id === 'navidrome');
+  const now = Date.parse('2026-12-22T10:00:00Z');
+  const prot = (backup) => evaluate(nav, navidromeCtx({ backup: { now, ...backup } })).steps.find((s) => s.step === 'protected');
+  assert.equal(prot({ on: true, apps: parseBackupStatus('navidrome\t2026-12-22T03:30:12Z\tok\t') }).state, 'ok');
+  assert.equal(evaluate(nav, navidromeCtx({ backup: { now, on: true, apps: parseBackupStatus('navidrome\t2026-12-22T03:30:12Z\tok\t') } })).level, 4);
+  assert.match(prot({ on: true, apps: new Map() }).notes[0].en, /Not in any copy yet/);
+  assert.match(prot({ on: true, apps: parseBackupStatus('navidrome\t2026-12-18T03:30:12Z\tok\t') }).notes[0].en, /last good copy is from 2026-12-18/);
+  const partial = prot({ on: true, apps: parseBackupStatus('navidrome\t2026-12-21T03:30:00Z\tpartial\tvolume navidrome_db is missing') });
+  assert.equal(partial.state, 'missing');
+  assert.match(partial.notes[0].en, /partly failed: volume navidrome_db is missing/);
+  assert.equal(prot({ on: true, apps: null }).state, 'missing');
+  assert.match(prot({ on: true, apps: null }).notes[0].en, /Couldn't read how the last copy went/);
+  // Lines that aren't a status (a bad id, an unknown state) are ignored.
+  assert.equal(parseBackupStatus('Bad Id\tx\tok\t\nnav\t2026-12-22T00:00:00Z\tmaybe\t').size, 0);
+});
+
+test('backupPlan: what the nightly copy takes, and what it leaves out', () => {
+  const d = dirWith({
+    'site.yaml': 'name: Site\nruns: external\nupstream: https://nas.lan:5001\nhosts: [site.example.com]\nsign_in: { mode: own }\nbackup:\n  volumes: [site_data]\n  paths: [/srv/site/app]\n  dumps: [{ container: site_db, command: mariadb-dump --all-databases -uroot -p"$MARIADB_ROOT_PASSWORD", file: db.sql }]\n',
+    'cache.yaml': 'name: Cache\nruns: external\nupstream: https://c.lan:1\nhosts: [c.example.com]\nsign_in: { mode: own }\nbackup: false\n',
+    'said.yaml': 'name: Said\nruns: external\nupstream: https://s.lan:1\nhosts: [s.example.com]\nsign_in: { mode: own }\nbackup: { own: its own job }\n',
+    'kuma.yaml': 'name: Kuma\nruns: external\nupstream: https://k.lan:1\nhosts: [k.example.com]\nsign_in: { mode: own }\nmodule: kuma\nbackup: { volumes: [kuma_data] }\n',
+  });
+  const { apps, problems } = loadApps(d, opts);
+  assert.deepEqual(problems, []);
+  const rows = backupPlan(apps, ['kuma']);
+  assert.deepEqual(rows.slice(0, 3), [['app', 'site'], ['volume', 'site', 'site_data'], ['path', 'site', '/srv/site/app']]);
+  assert.equal(rows[3][0], 'dump');
+  assert.deepEqual(rows[3].slice(1, 4), ['site', 'site_db', 'db.sql']);
+  assert.equal(Buffer.from(rows[3][4], 'base64').toString(), 'mariadb-dump --all-databases -uroot -p"$MARIADB_ROOT_PASSWORD"');
+  assert.equal(rows.length, 4, 'backup: false, own-only and a module that is on are left out');
+  assert.ok(backupPlan(apps, []).some((r) => r[1] === 'kuma'), 'without the module on, Kuma is copied as a connected app');
 });
 
 test('evaluate: each missing piece shows up at its level', () => {

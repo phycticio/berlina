@@ -2,19 +2,23 @@
 # Read-only facts about this server for scripts/apps-check.mjs (connected apps): which containers there are, the
 # proxy's routes, Uptime Kuma's monitors, and how each probe target answers. It changes nothing.
 #
-#   bash scripts/apps-facts.sh TARGET...      each target one argument:
+#   bash scripts/apps-facts.sh [--status DIR] TARGET...      each target one argument:
 #     "R host /path"        through the proxy on this server (https, resolved to 127.0.0.1: never out to the internet)
 #     "U url [host]"        from the server itself (an app on the host, or another machine)
 #     "C name:port/path [host]"   from inside the proxy's container (an app on a Docker network), or else from
 #                           inside that container itself (an app no proxy reaches)
 #   With a host, it goes as the Host header, as the proxy sends it.
+#   --status: Berlina's status folder (<control_dir>/status), for how each app's last nightly copy went.
 #
 # Prints one tab-separated line per fact:
 #   container NAME STATE PROJECT IPS IMAGE | proxy npm|caddy|none NAME | npm FILE:LINE (proxy host lines) |
-#   monitor TYPE ACTIVE URL HOSTNAME PORT | kuma none|unreadable | probe KIND TARGET CODE REDIRECT
+#   monitor TYPE ACTIVE URL HOSTNAME PORT | kuma none|unreadable | probe KIND TARGET CODE REDIRECT |
+#   appbackup ID LAST-OK STATE MESSAGE | appbackups none|unreadable
 # Never prints environment values or secrets: monitor URLs lose their query and any user:password.
 # scripts/apps-check.mjs runs it over ssh (server.ssh) or bin/berlina runs it on the server.
 set -uo pipefail
+status_dir=""
+if [ "${1:-}" = --status ]; then status_dir=${2:-}; shift 2; fi
 export PATH="/Applications/Docker.app/Contents/Resources/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 T=$'\t'
 
@@ -56,6 +60,13 @@ else
   else
     echo "kuma${T}unreadable"
   fi
+fi
+
+# How each connected app's last nightly copy went (`berlina backup` writes it; ids, dates and short messages only).
+if [ -n "$status_dir" ]; then
+  if [ ! -e "$status_dir/apps-backup.tsv" ]; then echo "appbackups${T}none"
+  elif [ -r "$status_dir/apps-backup.tsv" ]; then while IFS= read -r l; do [ -n "$l" ] && printf 'appbackup\t%s\n' "$l"; done <"$status_dir/apps-backup.tsv"
+  else echo "appbackups${T}unreadable"; fi
 fi
 
 inner='if command -v curl >/dev/null 2>&1; then curl -s -o /dev/null -w "%{http_code}\t%{redirect_url}" --max-time 10 ${2:+-H "Host: $2"} "$1"; else c=$(wget -S --spider -T 10 ${2:+--header "Host: $2"} "$1" 2>&1 | awk "/HTTP\\//{c=\$2} END{print c}"); printf "%s\t" "${c:-000}"; fi'

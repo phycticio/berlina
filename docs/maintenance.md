@@ -20,6 +20,8 @@ the drives listed in `backup.drives`, each in its own snapshot. It keeps 7 daily
 - Berlina's data from a copy, on the same machine: `sudo berlina restore` (the latest) or `--snapshot ID`; add
   `--with-settings` to bring back the settings and secrets too.
 - A drive's files: `sudo berlina restore-drive ID /path/to/an/empty/folder`.
+- A connected app's copy (an app Berlina doesn't run, [connected apps](connected-apps.md#in-the-nightly-copy)):
+  `sudo berlina apps restore ID /path/to/an/empty/folder`.
 - **A new machine** (the old one is gone): follow the recovery kit. In short, put the backups' password in a file and run
   the installer with `--restore <repository> --restore-password-file <file>`; it brings back the settings, secrets and
   data, then the drives with `restore-drive`.
