@@ -1,0 +1,21 @@
+# LibreChat run on its own (not Berlina's charlie module), signing people in with "Sign in with Berlina": its
+# OPENID_* settings with Berlina's sign-in address as the issuer and the client id and secret from
+# <secrets>/<client>/. A file then needs little more than:
+#
+#   template: librechat
+#   name: Chat
+#   compose_project: librechat
+#   upstream: librechat_api:3080
+#   hosts: [chat.example.com]
+#   sign_in: { groups: [family] }
+#
+# The return address goes on every address the app has; list full addresses in sign_in.oidc.redirect_uris to
+# allow only some. Anything here can be changed in the app's own file (mappings merge, lists are replaced).
+runs: compose
+sign_in:
+  mode: oidc
+  client: librechat
+  oidc:
+    name: LibreChat
+    redirect_uris: [/oauth/openid/callback]
+health: /health

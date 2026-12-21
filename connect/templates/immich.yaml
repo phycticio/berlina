@@ -1,0 +1,22 @@
+# Immich run on its own (its compose project), signing people in with "Sign in with Berlina" (OAuth in Immich's
+# Administration > Settings > OAuth: issuer Berlina's sign-in address, client id and secret from
+# <secrets>/<client>/). A file then needs little more than:
+#
+#   template: immich
+#   name: Immich
+#   compose_project: immich
+#   upstream: immich_server:2283
+#   hosts: [photos.example.com]
+#   sign_in: { groups: [family] }
+#
+# Anything here can be changed in the app's own file (mappings merge, lists are replaced).
+catalog: immich
+runs: compose
+sign_in:
+  mode: oidc
+  client: immich
+  oidc:
+    name: Immich
+    # The web login, Account settings (to link or unlink), and the phone app's own scheme.
+    redirect_uris: [/auth/login, /user-settings, "app.immich:///oauth-callback"]
+health: /api/server/ping

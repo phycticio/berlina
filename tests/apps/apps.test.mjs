@@ -7,12 +7,12 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { evaluate, hostCovers, launcherEntry, loadApps, monitorCovers, monitorFor, parseCaddy, parseNpm, probeTargets, autheliaFacts, sameUrl } from '../../scripts/apps.mjs';
+import { evaluate, hostCovers, launcherEntry, loadApps, monitorCovers, monitorFor, parseCaddy, parseNpm, probeTargets, autheliaFacts, autheliaFor, publicResource, sameUrl } from '../../scripts/apps.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const YAML = createRequire(join(root, 'app', 'package.json'))('yaml');
 const templatesDir = join(root, 'connect', 'templates');
-const opts = { YAML, templatesDir, groups: ['admins', 'family', 'jellyfin'], catalogIds: ['jellyfin', 'navidrome'], modules: ['kuma', 'charlie', 'immich'] };
+const opts = { YAML, templatesDir, groups: ['admins', 'family', 'jellyfin', 'money-read', 'money-write'], catalogIds: ['jellyfin', 'navidrome', 'immich'], modules: ['kuma', 'charlie', 'immich'] };
 
 function dirWith(files) {
   const d = mkdtempSync(join(tmpdir(), 'apps-'));
@@ -326,4 +326,141 @@ test('config.mjs: the connected apps reach the home page and Kuma, berlina.yaml 
   // A broken file stops the render, like a mistake in berlina.yaml.
   writeFileSync(join(etc, 'apps.d', 'bad.yaml'), 'name: Bad\nruns: sometimes\n');
   assert.throws(() => execFileSync(process.execPath, [join(work, 'scripts', 'config.mjs'), join(etc, 'berlina.yaml')], { cwd: work, stdio: 'pipe' }), /bad\.yaml: runs must be one of/);
+});
+
+// ── Phase 11.3: Authelia's rules, OIDC policies and clients from the files
+
+const one = (files, id) => {
+  const { apps, problems } = loadApps(dirWith(files), opts);
+  assert.deepEqual(problems, []);
+  return apps.find((a) => a.id === id);
+};
+
+test('autheliaFor: forward-auth and header apps get their rules: public paths open, admins with two factors, then the groups', () => {
+  const nav = one({ 'music.yaml': 'name: Music\nruns: external\nupstream: nas:4533\nhosts: [music.example.com]\nsign_in: { mode: header, groups: [family, jellyfin], public: [/rest/, /ping] }\n' }, 'music');
+  assert.deepEqual(autheliaFor(nav), {
+    rules: [
+      { domain: 'music.example.com', resources: ['^/rest/.*$', '^/ping([/?].*)?$'], policy: 'bypass' },
+      { domain: 'music.example.com', subject: 'group:admins', policy: 'two_factor' },
+      { domain: 'music.example.com', subject: [['group:family'], ['group:jellyfin']], policy: 'one_factor' },
+    ],
+    policy: null,
+    client: null,
+  });
+  const money = one({ 'money.yaml': 'name: Money\nruns: external\nupstream: nas:8080\nhosts: [money.example.com, www.money.example.com]\nsign_in: { mode: forward-auth, groups: [money-write], read_groups: [money-read], two_factor: true }\n' }, 'money');
+  assert.deepEqual(autheliaFor(money).rules, [
+    { domain: ['money.example.com', 'www.money.example.com'], subject: 'group:admins', policy: 'two_factor' },
+    { domain: ['money.example.com', 'www.money.example.com'], subject: 'group:money-write', policy: 'two_factor' },
+    { domain: ['money.example.com', 'www.money.example.com'], methods: ['GET', 'HEAD', 'OPTIONS'], subject: 'group:money-read', policy: 'two_factor' },
+  ]);
+  const adminsOnly = one({ 'npm.yaml': 'name: NPM\nruns: external\nupstream: nas:81\nhosts: [npm.example.com]\nsign_in: { mode: forward-auth }\n' }, 'npm');
+  assert.deepEqual(autheliaFor(adminsOnly).rules, [{ domain: 'npm.example.com', subject: 'group:admins', policy: 'two_factor' }]);
+  // Apps with their own login, or OIDC without sign_in.oidc, add nothing.
+  const { apps } = loadApps(join(root, 'connect', 'examples'), opts);
+  assert.deepEqual(autheliaFor(apps.find((a) => a.id === 'shop')), { rules: [], policy: null, client: null });
+  assert.equal(publicResource('/a.b'), '^/a\\.b([/?].*)?$');
+});
+
+test('autheliaFor: an OIDC app gets a policy with the same people and a client; templates fill in the redirects', () => {
+  const jf = one({ 'jellyfin.yaml': 'template: jellyfin-sso\nname: Jellyfin\nruns: host\nupstream: http://host.docker.internal:8096\nhosts: [video.example.com, tv.example.com]\nsign_in: { groups: [family, jellyfin] }\n' }, 'jellyfin');
+  const r = autheliaFor(jf);
+  assert.deepEqual(r.rules, []);
+  assert.deepEqual(r.policy, {
+    name: 'jellyfin',
+    value: { default_policy: 'deny', rules: [{ policy: 'two_factor', subject: 'group:admins' }, { policy: 'one_factor', subject: 'group:family' }, { policy: 'one_factor', subject: 'group:jellyfin' }] },
+  });
+  assert.deepEqual(r.client, {
+    client_id: 'jellyfin',
+    client_name: 'Jellyfin',
+    public: false,
+    authorization_policy: 'jellyfin',
+    consent_mode: 'implicit',
+    require_pkce: true,
+    pkce_challenge_method: 'S256',
+    redirect_uris: ['https://video.example.com/sso/OID/redirect/berlina', 'https://video.example.com/sso/OID/r/berlina', 'https://tv.example.com/sso/OID/redirect/berlina', 'https://tv.example.com/sso/OID/r/berlina'],
+    scopes: ['openid', 'profile', 'email', 'groups'],
+    response_types: ['code'],
+    grant_types: ['authorization_code'],
+    token_endpoint_auth_method: 'client_secret_post',
+  });
+  const im = one({ 'photos.yaml': 'template: immich\nname: Photos\ncompose_project: immich\nupstream: immich_server:2283\nhosts: [photos.example.com]\nsign_in: { groups: [family], two_factor: true }\n' }, 'photos');
+  const ri = autheliaFor(im);
+  assert.equal(ri.client.client_id, 'immich', 'the template names the client; the app id is only the default');
+  assert.deepEqual(ri.client.redirect_uris, ['https://photos.example.com/auth/login', 'https://photos.example.com/user-settings', 'app.immich:///oauth-callback']);
+  assert.equal(ri.policy.value.rules[1].policy, 'two_factor');
+  // A full address replaces the template's paths (lists replace): only that host gets the login back.
+  const chat = one({ 'chat.yaml': 'template: librechat\nname: Chat\ncompose_project: chat\nupstream: chat_api:3080\nhosts: [chat.example.com, sandbox.example.com]\nsign_in: { client: my-chat, oidc: { redirect_uris: ["https://chat.example.com/oauth/openid/callback"] } }\n' }, 'chat');
+  const rc = autheliaFor(chat);
+  assert.deepEqual(rc.client.redirect_uris, ['https://chat.example.com/oauth/openid/callback']);
+  assert.equal(rc.client.client_name, 'LibreChat');
+  assert.equal(rc.policy.name, 'my_chat', 'policy names take no "-"');
+  assert.deepEqual(rc.policy.value.rules, [{ policy: 'two_factor', subject: 'group:admins' }]);
+});
+
+test('sign_in.read_groups and sign_in.oidc are checked', () => {
+  const bad = (sign) => {
+    const { problems } = loadApps(dirWith({ 'x.yaml': `name: X\nruns: external\nupstream: nas:80\nhosts: [x.example.com]\nsign_in: ${sign}\n` }), opts);
+    assert.equal(problems.length, 1, sign);
+    return problems[0];
+  };
+  assert.match(bad('{ mode: oidc, read_groups: [family] }'), /read_groups only makes sense with mode forward-auth or header/);
+  assert.match(bad('{ mode: forward-auth, groups: [family], read_groups: [family] }'), /read_groups: family already has full access/);
+  assert.match(bad('{ mode: forward-auth, read_groups: [nobody] }'), /"nobody" is not a group/);
+  assert.match(bad('{ mode: header, oidc: { redirect_uris: [/cb] } }'), /sign_in.oidc only makes sense with mode oidc/);
+  assert.match(bad('{ mode: oidc, oidc: { redirect_uris: ["http://x.example.com/cb"] } }'), /must use https:\/\//);
+  assert.match(bad('{ mode: oidc, oidc: {} }'), /give at least one/);
+  assert.match(bad('{ mode: oidc, oidc: { redirect_uris: [/cb], scopes: ["Bad Scope"] } }'), /scopes\[0\] must be a scope name/);
+  assert.match(bad('{ mode: oidc, oidc: { redirect_uris: [/cb], color: red } }'), /sign_in.oidc: unknown key "color"/);
+  const { problems } = loadApps(dirWith({ 'y.yaml': 'name: Y\nruns: external\nsign_in: { mode: oidc, oidc: { redirect_uris: [/cb] } }\n' }), opts);
+  assert.match(problems[0], /has paths, but the app has no hosts/);
+});
+
+test('config.mjs: the files write Authelia\'s rules, policies and clients; berlina.yaml\'s sso: wins; clashes stop the render', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { cpSync, mkdirSync, symlinkSync, existsSync, rmSync } = await import('node:fs');
+  const work = mkdtempSync(join(tmpdir(), 'cfg-'));
+  for (const f of ['scripts', 'modules', 'catalog', 'connect', 'authelia', 'caddy', 'compose.yaml']) if (existsSync(join(root, f))) cpSync(join(root, f), join(work, f), { recursive: true, filter: (p) => !p.includes('/generated') });
+  mkdirSync(join(work, 'app'));
+  cpSync(join(root, 'app', 'package.json'), join(work, 'app', 'package.json'));
+  symlinkSync(join(root, 'app', 'node_modules'), join(work, 'app', 'node_modules'));
+  const etc = mkdtempSync(join(tmpdir(), 'etc-'));
+  const settings = YAML.parse(readFileSync(join(root, 'berlina.example.yaml'), 'utf8'));
+  settings.proxy = { type: 'caddy', tls: 'internal' };
+  settings.sso.access_rules = [{ domain: 'old.example.com', subject: 'group:admins', policy: 'two_factor' }];
+  const write = () => writeFileSync(join(etc, 'berlina.yaml'), YAML.stringify(settings));
+  write();
+  const d = join(etc, 'apps.d');
+  mkdirSync(d);
+  writeFileSync(join(d, 'films.yaml'), 'name: Films\nruns: external\nupstream: nas.lan:8096\nhosts: [films.example.com]\nsign_in: { mode: forward-auth, groups: [family], public: [/share/] }\nmonitor: false\n');
+  writeFileSync(join(d, 'old.yaml'), 'name: Old\nruns: external\nupstream: nas.lan:9000\nhosts: [old.example.com, new.example.com]\nsign_in: { mode: forward-auth, groups: [family] }\nmonitor: false\n');
+  writeFileSync(join(d, 'video.yaml'), 'template: jellyfin-sso\nname: Video\nruns: host\nupstream: http://host.docker.internal:8096\nhosts: [video.example.com]\nsign_in: { groups: [family] }\n');
+  writeFileSync(join(d, 'chat2.yaml'), 'template: librechat\nname: Chat two\ncompose_project: chat2\nupstream: chat2_api:3080\nhosts: [chat2.example.com]\nsign_in: { client: chat, groups: [family] }\n');
+  const run = () => execFileSync(process.execPath, [join(work, 'scripts', 'config.mjs'), join(etc, 'berlina.yaml')], { cwd: work, stdio: 'pipe' }).toString();
+  const out = run();
+  assert.match(out, /old\.yaml: sso\.access_rules in berlina\.yaml already cover old\.example\.com, so its rules there come from berlina\.yaml/);
+  assert.match(out, /chat2\.yaml: sso\.oidc_clients in berlina\.yaml has "chat", so that one is used/);
+  const conf = YAML.parse(readFileSync(join(work, 'authelia', 'generated', 'configuration.yml'), 'utf8'));
+  const rules = conf.access_control.rules;
+  assert.deepEqual(rules[0], { domain: 'old.example.com', subject: 'group:admins', policy: 'two_factor' }, 'berlina.yaml\'s rules first');
+  assert.equal(rules.filter((r) => [].concat(r.domain).includes('old.example.com')).length, 1, 'the file\'s rules for old.example.com are left out');
+  assert.deepEqual(rules.filter((r) => r.domain === 'new.example.com').map((r) => r.subject), ['group:admins', 'group:family'], 'its other address keeps the file\'s rules');
+  assert.deepEqual(rules.filter((r) => r.domain === 'films.example.com').map((r) => r.policy), ['bypass', 'two_factor', 'one_factor']);
+  assert.equal(rules.at(-1).policy, 'deny');
+  const oidc = conf.identity_providers.oidc;
+  assert.deepEqual(oidc.clients.map((c) => c.client_id), ['berlina', 'chat', 'jellyfin']);
+  assert.equal(oidc.clients.find((c) => c.client_id === 'chat').client_name, 'Chat', 'berlina.yaml\'s client, not the file\'s');
+  assert.match(readFileSync(join(work, 'authelia', 'generated', 'configuration.yml'), 'utf8'), /secret "\/secrets\/oidc-client-jellyfin\.digest"/, 'Authelia reads its digest');
+  assert.deepEqual(oidc.authorization_policies.jellyfin.rules.map((r) => r.subject), ['group:admins', 'group:family']);
+  const env = readFileSync(join(work, '.config.env'), 'utf8');
+  assert.match(env, /BERLINA_OIDC_CLIENTS=.*jellyfin/, 'gen-secrets.sh makes its secret');
+  // A host outside the sign-in domains can't be protected.
+  writeFileSync(join(d, 'far.yaml'), 'name: Far\nruns: external\nupstream: far.lan:80\nhosts: [far.example.org]\nsign_in: { mode: forward-auth }\nmonitor: false\n');
+  assert.throws(run, /far\.example\.org is not under a sign-in domain/);
+  rmSync(join(d, 'far.yaml'));
+  // A module with the same client is a mistake, not a choice.
+  writeFileSync(join(d, 'photos.yaml'), 'template: immich\nname: Photos\ncompose_project: immich\nupstream: immich_server:2283\nhosts: [pics.example.com]\nsign_in: { groups: [family] }\nmonitor: false\n');
+  run();
+  settings.modules = { ...(settings.modules ?? {}), immich: {} };
+  write();
+  assert.throws(run, /photos\.yaml: module immich already has the OIDC client "immich"/);
 });

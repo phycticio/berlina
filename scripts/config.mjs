@@ -9,7 +9,7 @@
 //   connect/generated/kuma.json         with `kuma:` (an Uptime Kuma Berlina doesn't run): the connected apps'
 //                                       monitors, for scripts/kuma-sync.sh
 // It also reads the connected apps (apps.d/<id>.yaml next to berlina.yaml, scripts/apps.mjs): their launcher
-// entries, the catalog apps they are, and their Kuma monitors.
+// entries, the catalog apps they are, their Kuma monitors, and their Authelia rules, OIDC policies and clients.
 // Run where the project is edited (it uses the app's own `yaml` package): node scripts/config.mjs [berlina.yaml].
 // scripts/deploy.sh runs it first. None of the outputs is in git; never edit them by hand.
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CatalogError, loadCatalog } from './catalog.mjs';
-import { launcherEntry, loadApps, monitorFor } from './apps.mjs';
+import { autheliaFor, hostCovers, launcherEntry, loadApps, monitorFor } from './apps.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 // The yaml package: the app's own (where the project is edited), or the one in Berlina's image, where the
@@ -309,6 +309,10 @@ const oidcClients = list(sso.oidc_clients ?? [], 'sso.oidc_clients').map((c, i) 
   }
   return c;
 });
+// What berlina.yaml says itself: it wins over a connected app's file for the same address, client or policy.
+const ssoDomains = accessRules.flatMap((r) => [].concat(r.domain ?? []).map((d) => String(d).toLowerCase()));
+const ssoClientIds = new Set(oidcClients.map((c) => c.client_id));
+const ssoPolicies = new Set(Object.keys(oidcPolicies));
 // Every "group:<name>" in the rules must be a group people can be put in; a typo would lock them out quietly.
 (function checkSubjects(v, where) {
   if (typeof v === 'string') {
@@ -394,6 +398,8 @@ const connectedCatalog = new Set(connected.map((a) => a.catalog).filter(Boolean)
 for (const a of catalog.apps) a.installed = a.id === 'berlina' || modules.some((m) => m.id === a.module) || connectedCatalog.has(a.id);
 const renderCtx = { ...moduleCtx, drives: drives.map(({ id, path, writable }) => ({ id, path, writable })), siteUrl, issuer, secrets, timezone, internalCa, backup, catalog, connectedMonitors, yaml: (v) => YAML.stringify(v, { lineWidth: 0 }) };
 const rendered = modules.map((m) => ({ id: m.id, name: m.mod.meta.name, meta: m.mod.meta, ...m.mod.render(m.settings, renderCtx) }));
+const moduleClients = new Map();
+const modulePolicies = new Map();
 const userAttributes = {};
 const claimsPolicies = {};
 const oidcScopes = {};
@@ -419,6 +425,8 @@ for (const m of modules) {
     oidcClients.push(c);
   }
   accessRules.push(...(r.accessRules ?? []));
+  for (const c of r.oidcClients ?? []) moduleClients.set(c.client_id, m.id);
+  for (const name of Object.keys(r.oidcPolicies ?? {})) modulePolicies.set(name, m.id);
   // Claims an app needs beyond the standard ones: user attributes (CEL expressions on groups), claims policies, scopes.
   for (const [kind, into] of [['userAttributes', userAttributes], ['claimsPolicies', claimsPolicies], ['scopes', oidcScopes]]) {
     for (const [name, v] of Object.entries(r.authelia?.[kind] ?? {})) {
@@ -428,6 +436,40 @@ for (const m of modules) {
   }
   if (r.route) caddy.routes.push(r.route);
 }
+// ── Connected apps in Authelia (scripts/apps.mjs, autheliaFor): their rules after berlina.yaml's and the modules',
+// and their OIDC policies and clients. berlina.yaml's sso: wins for the same address, client or policy (the file's
+// part is left out, with a note); a module's client or policy of the same name is a mistake.
+const notes = [];
+for (const a of connected) {
+  const { rules, policy, client } = autheliaFor(a);
+  const where = `apps.d/${a.file}`;
+  if (rules.length) {
+    const taken = a.hosts.filter((h) => ssoDomains.some((d) => d === h || hostCovers(d, h)));
+    const outside = a.hosts.filter((h) => !signIn.some((s) => h.replace(/^\*\./, '') === s.domain || h.endsWith(`.${s.domain}`)));
+    if (outside.length) fail(`${where}: ${outside.join(', ')} is not under a sign-in domain (site.sign_in: ${signIn.map((s) => s.domain).join(', ')}), so Berlina's login can't protect it`);
+    if (taken.length) notes.push(`${where}: sso.access_rules in berlina.yaml already cover ${taken.join(', ')}, so its rules there come from berlina.yaml`);
+    // The file's rules for the addresses berlina.yaml doesn't cover.
+    const left = a.hosts.filter((h) => !taken.includes(h));
+    if (left.length) accessRules.push(...rules.map((r) => ({ ...r, domain: left.length === 1 ? left[0] : left })));
+  }
+  if (client) {
+    const id = client.client_id;
+    if (moduleClients.has(id)) fail(`${where}: module ${moduleClients.get(id)} already has the OIDC client "${id}" (turn one of them off)`);
+    if (policy.name === 'admins_2fa') fail(`${where}: the OIDC client "${id}" would need the policy admins_2fa, which is Berlina's own: use another sign_in.client`);
+    if (modulePolicies.has(policy.name)) fail(`${where}: module ${modulePolicies.get(policy.name)} already has the OIDC policy "${policy.name}"`);
+    if (ssoClientIds.has(id)) {
+      notes.push(`${where}: sso.oidc_clients in berlina.yaml has "${id}", so that one is used`);
+      continue;
+    }
+    if (clientIds.has(id)) fail(`${where}: the OIDC client "${id}" is used twice (berlina is Berlina's own)`);
+    clientIds.add(id);
+    if (ssoPolicies.has(policy.name)) notes.push(`${where}: sso.oidc_policies in berlina.yaml has "${policy.name}", so that one is used`);
+    else oidcPolicies[policy.name] = policy.value;
+    oidcClients.push(client);
+  }
+}
+for (const n of notes) console.log(`[config] note: ${n}`);
+
 const appVolumes = [
   `${controlDir}/status:/host-status:ro`, // written by the host-status job
   `${secrets}/app/oidc-client-berlina.secret:/run/secrets/oidc-client-berlina.secret:ro`,
