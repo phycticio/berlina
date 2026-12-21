@@ -56,6 +56,12 @@ Installs made with the installer can add apps that sign in through Berlina: in t
 
 On a Mac with macOS 14 or newer and Homebrew, as the Mac's own user (no sudo): `curl -fsSL https://berlina.mody.cloud/install.sh | sh`. The code goes in `~/berlina`, settings and data in `~/berlina-control` (`etc/berlina.yaml`, `secrets/`, backups); the commands are the same as on Linux without `sudo` (`berlina code`, `berlina backup`, `berlina doctor`…). Docker runs in a Colima VM of its own (profile `berlina`, half the Mac's memory up to 8 GB) that shares the home folder and each drive under `/Volumes`; launchd jobs start it at login once the drives are mounted (`berlina.colima`), write the Server page's status (`berlina.host-status`) and make the nightly backup (`berlina.backup`). The Mac must stay awake and logged in (preflight says how). Details: PLAN-product.md → Phase 7 as built.
 
+## Connected apps (phase 11.1, 2026-12-21)
+
+Everything on home.local that Berlina doesn't run is described in `apps.d/<id>.yaml` next to `berlina.yaml` (not in git; 19 files: Charlie, Immich, Kuma, Jellyfin, Navidrome, Firefly III, Ghostfolio, Akaunting, Converter, NPM, Ofelia, mody.cloud and 7 WordPress sites on `connect/templates/wordpress-bari.yaml`). `node scripts/apps-check.mjs` (read-only, over ssh) shows each one's level and what's missing: on 2026-12-21, 72 of 72 running containers known, 17 apps at level 3 waiting for the nightly copy.
+
+The old `phycticiocom` stack (`/Volumes/Extreme/phycticio.com`) is switched off since 2026-12-21: stopped, not deleted, and a `.no-auto-restart` file there makes the auto-restart job skip it (that job now skips any stack with one). NPM is only at npm.mody.cloud and Navidrome only at music.mody.cloud: manage.phycticio.com and music.phycticio.com, which only redirected there, were removed with their certificates (so `scripts/fix-phycticio.sh` now stops at its host #1 check) (copies in `<control_dir>/backups/npm-host-{1,5}-before-remove-20261221.json`). Format and levels: [docs/connected-apps.md](docs/connected-apps.md); plan: PLAN-product.md, phase 11.
+
 ## Running on Linux with Caddy (phase 2, 2026-12-08)
 
 `server.platform: linux` and `proxy.type: caddy` in `berlina.yaml` (see `berlina.example.yaml` and PLAN-product.md → Phase 2 as built). On the server, as root: `bash scripts/gen-secrets.sh`, `bash scripts/install-host-jobs.sh`, `bash scripts/drive-marker.sh`, `docker compose up -d app`, `bash scripts/create-admin.sh` (Authelia won't start before there is a user), then `docker compose up -d`. The one-script installer (phase 3) will do these steps.
@@ -347,7 +353,7 @@ The **Bookmarks** page (`/bookmarks`, `server/bookmarks.ts`, `server/pageInfo.ts
   - Berlina reaches Navidrome's own API at `host.docker.internal:4533` as the Navidrome admin account **`berlina`**. Its password is in `<control_dir>/secrets/navidrome/berlina-admin.password`, a folder mounted read-only at `/run/secrets/navidrome`.
   - `scripts/navidrome-app-passwords.sh` sets that up once. Navidrome's CLI only reads a password from a terminal, so the script gives it one with `script`. `--new-password` replaces it; `--undo` removes the account and the file.
   - Navidrome accounts are matched by the Berlina username. An account Navidrome doesn't have yet is created.
-- **music.phycticio.com** only answers with a 301 to the same path on `music.mody.cloud` (old share links keep working; apps should be moved to the new address). `ND_BASEURL` is `https://music.mody.cloud`.
+- **music.phycticio.com** was removed on 2026-12-21 (it only redirected to `music.mody.cloud`; old share links and apps still on it stop working). `ND_BASEURL` is `https://music.mody.cloud`.
 - The account `javotroya` was renamed **`javo`** (its Berlina name); playlists, favourites and password stay.
 - Logging out of Navidrome goes to `https://auth.mody.cloud/logout` (ends the Berlina login on `mody.cloud`).
 - NPM's `compose.yml` (`<apps.npm>`, backup `compose.yml.before-berlina-navidrome`) lists `navidrome_auth` with the fixed address, so NPM keeps it after a recreate. The network is `external`: it must exist (`docker network ls`).

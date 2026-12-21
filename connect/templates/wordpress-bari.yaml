@@ -1,0 +1,29 @@
+# A WordPress site on the Bari stack: nginx (<stack>_server), PHP-FPM (<stack>_app), MariaDB (<stack>_db) and
+# Redis (<stack>_redis), one compose project per site. A site's file then needs little more than:
+#
+#   template: wordpress-bari
+#   name: Basque Woods
+#   project: /srv/basquewoods.com
+#   hosts: [basquewoods.com, www.basquewoods.com]
+#   vars: { stack: basquewoods, compose_project: basquewoodscom }
+#
+# Anything here can be changed in the site's own file (mappings merge, lists are replaced).
+vars:
+  stack: null             # the containers' prefix
+  compose_project: null   # the compose project (docker compose ls)
+runs: compose
+compose_project: ${compose_project}
+upstream: ${stack}_server:80
+# A public site: visitors need no account, editors use WordPress's own login.
+sign_in:
+  mode: own
+# Clients' sites don't go on Berlina's home page.
+launcher: false
+# Without the site's Host header WordPress answers with a redirect to its address, which is fine.
+health: /
+backup:
+  dumps:
+    - container: ${stack}_db
+      command: mariadb-dump --single-transaction --routines --all-databases -uroot -p"$MARIADB_ROOT_PASSWORD"
+      file: db.sql
+  paths: ["${project}/app"]

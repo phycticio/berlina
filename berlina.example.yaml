@@ -2,6 +2,8 @@
 # scripts/config.mjs turns berlina.yaml into compose.override.yaml (merged by Docker Compose), Authelia's
 # configuration (authelia/generated/configuration.yml) and .config.env (read by the scripts); scripts/deploy.sh
 # runs it first. Never edit those files by hand.
+# Apps that run on this server outside Berlina go in apps.d/<id>.yaml next to this file, one each
+# (docs/connected-apps.md); `berlina apps check` reads them.
 
 server:
   ssh: berlina.example.com                # where scripts/deploy.sh copies the project (an ssh host)

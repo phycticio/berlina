@@ -1,0 +1,18 @@
+# Navidrome in its own compose project, with Berlina's login in front of its web pages (Remote-User header)
+# and two paths left open: the Subsonic API for phone apps (their own app passwords) and public shares.
+name: Navidrome
+description: Music library and playlists
+catalog: navidrome
+runs: compose
+project: /srv/navidrome
+compose_project: navidrome
+upstream: navidrome-navidrome-1:4533
+hosts: [music.example.com]
+sign_in:
+  mode: header
+  groups: [family]
+  public: [/rest/, /share/]
+health: /ping
+backup:
+  volumes: [navidrome_db]
+  paths: [/srv/navidrome/data]

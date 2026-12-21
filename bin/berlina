@@ -18,10 +18,13 @@
 #   sudo berlina app add kuma|charlie|immich [--host H] [--ai-provider P --ai-model M --ai-url U --ai-key-file F]
 #                        [--drive ID --folder F --machine-learning]   (immich: where the photos go)
 #   sudo berlina app remove kuma|charlie|immich [--purge]     (--purge deletes its data too)
+#   sudo berlina apps check [--json] [--all]   connected apps (apps.d/): how far Berlina looks after each one, and
+#                                              what on the server no file describes yet; changes nothing
 #
 # Where things are:
 #   /opt/berlina                 this release's code and the files generated from the settings
 #   /etc/berlina/berlina.yaml    the settings (made by the wizard; edit and run `berlina install` again)
+#   /etc/berlina/apps.d/         one file per connected app: an app that runs here outside Berlina (docs/connected-apps.md)
 #   /var/lib/berlina             secrets/, status/, logs/, bin/, previews/ (the control folder)
 # On a Mac: the same commands without sudo; ~/berlina, ~/berlina-control/etc/berlina.yaml and ~/berlina-control.
 # Docker runs in a Colima VM of its own (profile "berlina"), started when the Mac's user logs in.
@@ -759,6 +762,21 @@ apply_settings() { # after a change to berlina.yaml: what `berlina install` does
   start
 }
 
+cmd_apps() { # connected apps (scripts/apps.mjs): read-only for now
+  need_root apps
+  local action="${1:-check}"; shift || true
+  [ "$action" = check ] || die "$(t 'Uso: berlina apps check [--json] [--all]' 'Usage: berlina apps check [--json] [--all]')"
+  local img; img=$(app_image)
+  local run=(docker run --rm --user 0 --network none -e "BERLINA_LANG=$UI_LANG" -v "$CODE:/work:ro" -v "$ETC:$ETC:ro" --entrypoint node)
+  # What to probe comes from the files; the probes run here on the host (scripts/apps-facts.sh, read-only), and
+  # the app's image (the server has no Node of its own) puts it all together.
+  # The facts first, then the container that reads them: started alongside, it would see itself running.
+  local targets=() facts
+  mapfile -t targets < <("${run[@]}" "$img" /work/scripts/apps-check.mjs --settings "$SETTINGS" --targets)
+  facts=$(bash "$CODE/scripts/apps-facts.sh" "${targets[@]}")
+  printf '%s\n' "$facts" | "${run[@]}" -i "$img" /work/scripts/apps-check.mjs --settings "$SETTINGS" --facts - "$@"
+}
+
 cmd_app() {
   need_root app
   local action="${1:-list}"; shift || true
@@ -879,5 +897,6 @@ case "${1:-}" in
   support-bundle) cmd_support_bundle ;;
   uninstall) shift; cmd_uninstall "$@" ;;
   app) shift; cmd_app "$@" ;;
+  apps) shift; cmd_apps "$@" ;;
   *) awk 'NR > 1 && /^#/ {sub(/^# ?/, ""); print; next} NR > 1 {exit}' "$0"; exit 1 ;;
 esac

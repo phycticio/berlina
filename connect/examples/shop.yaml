@@ -1,0 +1,6 @@
+# A WordPress site on the Bari stack: the template does the rest (connect/templates/wordpress-bari.yaml).
+template: wordpress-bari
+name: Example shop
+project: /srv/shop.example.com
+hosts: [shop.example.com, www.shop.example.com]
+vars: { stack: shop, compose_project: shopexamplecom }

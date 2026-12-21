@@ -367,6 +367,7 @@ const DOCS = [
   ['after-install', 'After the install'],
   ['maintenance', 'Backups, updates and help'],
   ['apps', 'Apps: Uptime Kuma and Charlie'],
+  ['connected-apps', 'Connected apps'],
   ['troubleshooting', 'When something goes wrong'],
 ];
 function docsPages() {
