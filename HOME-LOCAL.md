@@ -156,7 +156,7 @@ The **Files** page shows the drives a person can open (`drives` in `berlina.yaml
 |---|---|---|
 | `writable: true` | read-write | Admins; others only where shared in Berlina |
 | `writable: false` | read-only | Admins; others only where shared |
-| `charlie_policy: true` (Elements) | read-write if writable | Charlie's `<apps.charlie_control>/elements/policy/policy.json` (the same rules as Charlie's Elements agent) |
+| `charlie_policy: true` (Elements) | read-write if writable | Charlie's `<apps.charlie_control>/elements/policy/policy.json` (once also read by Charlie's Elements agent, removed on 2026-12-21) |
 
 What you can do:
 - **Browse** in a list or grid, sort, and filter a folder. Photos get thumbnails in the grid and open in a full-screen viewer (see Photos below).
@@ -275,7 +275,7 @@ A **share link** is a virtual folder: it holds references to files and folders (
 ### Sharing
 
 - Admins open **Sharing** on the Files page: per folder, who **can see** it and who **can change** it. "Everyone" means `admins` and `family`; the `charlie` group never gets it. The most specific folder rule wins; a folder outside every rule is closed; folders above a shared folder show only their name.
-- **Elements:** "can see" is written to Charlie's `policy.json` (backed up once as `policy.json.before-berlina`, replaced atomically, and checked the way Charlie checks it), so Charlie's Elements agent follows the same rules within seconds. "Can change" is kept in Berlina. Charlie doesn't allow sharing the whole Elements drive, only its folders, so on the whole drive Berlina offers only "can change" (kept in Berlina; it also covers top-level folders made later). A folder's own rule still wins, so a person needs "can change" on each folder that has a rule too. Since 2026-11-26 `policy.json` names people instead of `*`: in Charlie `*` means every Charlie account, which would include Charlie-only people (USER can create agents and use the Elements MCP).
+- **Elements:** "can see" is written to Charlie's `policy.json` (backed up once as `policy.json.before-berlina`, replaced atomically, and checked the way Charlie checked it). Charlie's Elements agent, which read the same file, was removed on 2026-12-21; the file stays where it is as Berlina's Elements sharing rules. "Can change" is kept in Berlina. Charlie doesn't allow sharing the whole Elements drive, only its folders, so on the whole drive Berlina offers only "can change" (kept in Berlina; it also covers top-level folders made later). A folder's own rule still wins, so a person needs "can change" on each folder that has a rule too. Since 2026-11-26 `policy.json` names people instead of `*`: in Charlie `*` means every Charlie account, which would include Charlie-only people.
 - To appear in `policy.json`, a person needs a **Charlie name** (People → Edit). It defaults to the username when `policy.json` has that name. Names in `policy.json` that no Berlina person is linked to are kept when Berlina edits a folder.
 - A new person whose username already has folders in `policy.json` sees them on Elements straight away, read-only until given "can change".
 
