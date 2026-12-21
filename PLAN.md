@@ -31,7 +31,7 @@ Written on 2026-11-25 from the live server state.
 - Domains: `mody.es`, `mody.cloud` and `phycticio.com` all go Cloudflare → NPM. Apps live on all three domains, so a single cookie domain can't cover them.
 - `smartctl` isn't installed. macOS also can't read SMART data from most **USB** drives (Movies, Elements, Mariana and Extreme are all external).
 - **Movies is 95% full** (191 GB free).
-- Charlie's Elements agent already has a per-person folder policy (`<apps.charlie_control>/elements/policy/policy.json`):
+- Charlie's Elements agent already has a per-person folder policy (`<apps.charlie_control>/elements/policy/policy.json`). The agent was removed on 2026-12-21; the file stays as Berlina's Elements sharing rules:
 
   | Folders | Who |
   |---|---|
@@ -146,14 +146,14 @@ NPM reaches both services through `host.docker.internal`, the same way it reache
 - **Delete** moves items to `.berlina-trash/` at the drive root, with restore. Items are purged after 30 days. A real delete is admin-only and needs a typed confirmation.
 - **Access:**
   - Folder grants per user (read or read-write), seeded from the Elements `policy.json` so family members get their own Elements folders, and nothing on Movies unless granted.
-  - Secret-looking files are hidden using the same patterns as the Elements agent.
+  - Secret-looking files are hidden using the patterns in the Elements `policy.json` (`hidden_names`, `hidden_folders`).
 - **Safety:**
   - Every path is resolved with `realpath` and must stay inside its root, and symlinks pointing outside are refused.
   - Filenames are checked.
   - The app is non-root inside the container.
   - CSRF protection uses SameSite=Lax session cookies plus a per-session header token. (Lax rather than Strict, so links from other sites, and the return from the login page, keep you logged in.)
 - **Side effects to handle:**
-  - Add `.berlina-trash` to the exclusions in `elements-scan.py` and in Jellyfin and Navidrome (an `.ignore` file).
+  - Add `.berlina-trash` to the exclusions in Jellyfin and Navidrome (an `.ignore` file). (Charlie's `elements-scan.py`, which also needed it, was removed on 2026-12-21.)
   - Optionally trigger a Jellyfin library scan after uploads to Movies.
 
 ## SSO rollout per app
