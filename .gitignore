@@ -22,3 +22,6 @@ market/generated/
 # Mac installs: a custom control folder or Colima profile (bin/berlina writes it)
 .mac-dirs
 .wrangler/
+
+# This server's connected apps (scripts/apps.mjs): one file each, next to berlina.yaml
+/apps.d/

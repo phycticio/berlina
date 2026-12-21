@@ -1,5 +1,6 @@
-# Checks Berlina's catalog (scripts/catalog-check.mjs): every field, and no price older than six months. Runs on
-# every pull request, and every Monday so a price that ages out shows up even when nothing else changes.
+# Checks Berlina's catalog (scripts/catalog-check.mjs): every field, and no price older than six months; and the
+# connected apps' code and examples (tests/apps/). Runs on every pull request, and every Monday so a price that
+# ages out shows up even when nothing else changes.
 name: catalog-check
 
 on:
@@ -26,3 +27,5 @@ jobs:
         run: npm ci --prefix app --ignore-scripts --omit=dev
       - name: Check the catalog
         run: node scripts/catalog-check.mjs
+      - name: Connected apps (scripts/apps.mjs) and their examples
+        run: node --test tests/apps/

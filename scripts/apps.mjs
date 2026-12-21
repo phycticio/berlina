@@ -1,0 +1,595 @@
+// Connected apps: apps that run on this server (or near it) outside Berlina — their own compose project, a
+// program on the host, another machine — each described in one file, apps.d/<id>.yaml next to berlina.yaml
+// (/etc/berlina/apps.d on a server, ~/berlina-control/etc/apps.d on a Mac). Berlina doesn't install or run
+// them; from these files it will publish them, put its login in front, watch them and copy them (PLAN-product.md,
+// phase 11). Shared shapes go in connect/templates/<name>.yaml (`template:` in an app's file).
+//
+//   loadApps(dir, opts)      reads and checks every file; { apps, problems } (one problem per bad file)
+//   evaluate(app, ctx)       how far Berlina already looks after an app: the integration level and what's missing
+//   parseNpm(lines)          Nginx Proxy Manager's proxy hosts from the lines scripts/apps-facts.sh sends
+//   parseCaddy(text)         the routes in caddy/generated/Caddyfile
+//
+// Integration levels, each one including the ones before (docs/connected-apps.md):
+//   1 link        on Berlina's home page for its groups
+//   2 published   the proxy sends its addresses to it, and they answer
+//   3 watched     it answers now, and Uptime Kuma checks it
+//   4 protected   Berlina's login is in front as the file says, and Berlina's nightly copy has its data
+//   5 managed     a Berlina module installs and updates it
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+export class AppsError extends Error {}
+
+export const RUNS = ['compose', 'host', 'external'];
+export const SIGN_IN = ['oidc', 'forward-auth', 'header', 'own', 'none'];
+export const LEVELS = ['link', 'published', 'watched', 'protected', 'managed'];
+
+const ID = /^[a-z][a-z0-9-]{0,31}$/;
+const VAR = /\$\{([a-z_][a-z0-9_]*)\}/g;
+const HOST = /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+const URL_PATH = /^\/[A-Za-z0-9._~/%=&?+:-]*$/;
+const FOLDER = /^(~|\/)[^\n\r"'`$\\]*$/;
+const UPSTREAM = /^(https?:\/\/)?[a-z0-9._-]+:\d{1,5}$/i;
+const NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** Two languages for everything people read. */
+export const m = (es, en) => ({ es, en });
+/** A note that is only for information: it never holds an app back a level. */
+export const info = (es, en) => ({ es, en, info: true });
+
+function checker(file) {
+  const fail = (msg) => {
+    throw new AppsError(`${file}: ${msg}`);
+  };
+  return {
+    fail,
+    object: (v, w) => (isObj(v) ? v : fail(`${w} must be a mapping`)),
+    list: (v, w) => (Array.isArray(v) ? v : fail(`${w} must be a list`)),
+    text(v, w, max = 200) {
+      if (typeof v !== 'string' || !v.trim() || v.length > max || /[\n\r]/.test(v)) fail(`${w} must be one line of at most ${max} characters`);
+      return v.trim();
+    },
+    match(v, re, w, what) {
+      if (typeof v !== 'string' || !re.test(v)) fail(`${w} must be ${what}`);
+      return v;
+    },
+    oneOf(v, options, w) {
+      if (!options.includes(v)) fail(`${w} must be one of: ${options.join(', ')}`);
+      return v;
+    },
+    bool(v, w) {
+      if (v != null && typeof v !== 'boolean') fail(`${w} must be true or false`);
+      return v === true;
+    },
+  };
+}
+
+/** Template values under the app's own: mappings merge, anything else (lists too) is replaced. */
+export function merge(base, over) {
+  if (over === undefined) return base;
+  if (!isObj(base) || !isObj(over)) return over;
+  const out = { ...base };
+  for (const [k, v] of Object.entries(over)) out[k] = merge(base[k], v);
+  return out;
+}
+
+function substitute(value, vars, c, where) {
+  if (typeof value === 'string') {
+    return value.replace(VAR, (_, name) => {
+      if (vars[name] == null) c.fail(`${where} uses \${${name}}, which has no value: set ${['id', 'name', 'host', 'project'].includes(name) ? (name === 'host' ? 'hosts' : name) : `vars.${name}`}`);
+      return String(vars[name]);
+    });
+  }
+  if (Array.isArray(value)) return value.map((v, i) => substitute(v, vars, c, `${where}[${i}]`));
+  if (isObj(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, substitute(v, vars, c, `${where}.${k}`)]));
+  return value;
+}
+
+function readYaml(path, YAML, c) {
+  const doc = YAML.parseDocument(readFileSync(path, 'utf8'));
+  if (doc.errors.length) c.fail(doc.errors[0].message.split('\n')[0]);
+  const v = doc.toJS();
+  return c.object(v ?? {}, 'the file');
+}
+
+/**
+ * Reads apps.d/*.yaml. opts: { YAML, templatesDir, groups: [...], catalogIds: [...], modules: [...] }.
+ * A bad file is a problem and is left out; the others are still read.
+ */
+export function loadApps(dir, opts) {
+  const apps = [];
+  const problems = [];
+  if (!existsSync(dir)) return { apps, problems };
+  const files = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f) && !f.startsWith('.')).sort();
+  for (const f of files) {
+    try {
+      apps.push(loadApp(join(dir, f), f, opts));
+    } catch (err) {
+      if (!(err instanceof AppsError)) throw err;
+      problems.push(err.message);
+    }
+  }
+  // Two files can't claim the same address.
+  const owner = new Map();
+  for (const a of apps) {
+    for (const h of a.hosts) {
+      if (owner.has(h)) problems.push(`${a.file}: ${h} is already in ${owner.get(h)}`);
+      else owner.set(h, a.file);
+    }
+  }
+  return { apps, problems };
+}
+
+function loadApp(path, file, { YAML, templatesDir, groups = ['admins', 'family'], catalogIds = null, modules = null }) {
+  const c = checker(file);
+  let raw = readYaml(path, YAML, c);
+  const id = file.replace(/\.ya?ml$/, '');
+  if (!ID.test(id)) c.fail('the file name must be the app id: lowercase letters, digits and -, .yaml');
+  if (raw.id != null && raw.id !== id) c.fail(`id is "${raw.id}" but the file is ${file}: they must match`);
+  let template = null;
+  let vars = {};
+  if (raw.template != null) {
+    template = c.match(raw.template, ID, 'template', 'a template name');
+    const tfile = join(templatesDir, `${template}.yaml`);
+    if (!existsSync(tfile)) c.fail(`template "${template}" is not in connect/templates/`);
+    const t = readYaml(tfile, YAML, checker(`connect/templates/${template}.yaml`));
+    const defaults = t.vars == null ? {} : c.object(t.vars, `template ${template}: vars`);
+    const own = raw.vars == null ? {} : c.object(raw.vars, 'vars');
+    for (const k of Object.keys(own)) {
+      if (!(k in defaults)) c.fail(`vars.${k}: template ${template} has no such value (it has: ${Object.keys(defaults).join(', ') || 'none'})`);
+    }
+    vars = { ...defaults, ...own };
+    const { vars: _v, description: _d, ...shape } = t;
+    raw = merge(shape, raw);
+  } else if (raw.vars != null) {
+    c.object(raw.vars, 'vars');
+    vars = raw.vars;
+  }
+  for (const [k, v] of Object.entries(vars)) {
+    if (v != null && !['string', 'number'].includes(typeof v)) c.fail(`vars.${k} must be a text or a number`);
+  }
+  const hosts0 = Array.isArray(raw.hosts) ? raw.hosts : [];
+  vars = { id, name: raw.name, host: hosts0.find((h) => typeof h === 'string' && !h.startsWith('*.')), project: raw.project, ...vars };
+  const { vars: _x, template: _t, ...rest } = raw;
+  const a = substitute(rest, vars, c, 'the file');
+
+  const known = new Set(['id', 'name', 'description', 'runs', 'project', 'compose_project', 'containers', 'upstream', 'hosts', 'sign_in', 'launcher', 'health', 'backup', 'catalog', 'module', 'charlie', 'notes']);
+  for (const k of Object.keys(a)) if (!known.has(k)) c.fail(`unknown key "${k}" (see docs/connected-apps.md)`);
+
+  const name = c.text(a.name, 'name', 60);
+  const runs = c.oneOf(a.runs, RUNS, 'runs');
+  const project = a.project == null ? null : c.match(a.project, FOLDER, 'project', 'a folder (absolute, or starting with ~)');
+  const composeProject = a.compose_project == null ? null : c.match(a.compose_project, /^[a-z0-9][a-z0-9_-]*$/, 'compose_project', 'a compose project name');
+  const containers = c.list(a.containers ?? [], 'containers').map((n, i) => c.match(n, NAME, `containers[${i}]`, 'a container name'));
+  if (runs === 'compose' && !composeProject && !containers.length) c.fail('runs: compose needs compose_project or containers (to know which are its own)');
+
+  const hosts = c.list(a.hosts ?? [], 'hosts').map((h, i) => c.match(typeof h === 'string' ? h.toLowerCase() : h, HOST, `hosts[${i}]`, 'a host name such as photos.example.com'));
+  if (new Set(hosts).size !== hosts.length) c.fail('hosts has the same address twice');
+  let upstream = null;
+  if (a.upstream != null) upstream = c.match(a.upstream, UPSTREAM, 'upstream', 'host:port, or http(s)://host:port (where the proxy sends people)');
+  if (hosts.length && !upstream) c.fail('upstream is needed with hosts: where the proxy sends people');
+
+  const groupSet = new Set(groups);
+  const knownGroups = (v, w) =>
+    c.list(v ?? [], w).map((g, i) => {
+      if (!groupSet.has(g)) c.fail(`${w}[${i}]: "${g}" is not a group of this Berlina (groups in berlina.yaml)`);
+      return g;
+    });
+
+  let signIn = { mode: 'none', groups: [], two_factor: false, public: [], client: null };
+  if (a.sign_in != null || hosts.length) {
+    const s = c.object(a.sign_in ?? {}, 'sign_in');
+    for (const k of Object.keys(s)) if (!['mode', 'groups', 'two_factor', 'public', 'client'].includes(k)) c.fail(`sign_in: unknown key "${k}"`);
+    const mode = c.oneOf(s.mode, SIGN_IN, 'sign_in.mode');
+    signIn = {
+      mode,
+      groups: knownGroups(s.groups, 'sign_in.groups'),
+      two_factor: c.bool(s.two_factor, 'sign_in.two_factor'),
+      public: c.list(s.public ?? [], 'sign_in.public').map((p, i) => c.match(p, URL_PATH, `sign_in.public[${i}]`, 'a path such as /share/')),
+      client: s.client == null ? null : c.match(s.client, /^[a-z0-9][a-z0-9_-]{0,63}$/, 'sign_in.client', 'an OIDC client id'),
+    };
+    if (['forward-auth', 'header'].includes(mode) && !hosts.length) c.fail(`sign_in.mode ${mode} needs hosts`);
+    if (signIn.public.length && !['forward-auth', 'header'].includes(mode)) c.fail('sign_in.public only makes sense with mode forward-auth or header');
+  }
+
+  // launcher: false (not on the home page), or what to show; by default the app's name and first address.
+  let launcher = false;
+  const firstHost = hosts.find((h) => !h.startsWith('*.'));
+  if (a.launcher !== false && (a.launcher != null || firstHost)) {
+    const l = a.launcher == null ? {} : c.object(a.launcher, 'launcher');
+    for (const k of Object.keys(l)) if (!['name', 'description', 'url', 'groups', 'sso'].includes(k)) c.fail(`launcher: unknown key "${k}"`);
+    const url = l.url == null ? (firstHost ? `https://${firstHost}` : null) : l.url;
+    if (typeof url !== 'string' || !/^https?:\/\/[^\s"'<>]+$/.test(url)) c.fail('launcher.url must be an address (or give the app hosts)');
+    launcher = {
+      name: l.name == null ? name : c.text(l.name, 'launcher.name', 60),
+      description: l.description == null ? (a.description == null ? '' : c.text(a.description, 'description')) : c.text(l.description, 'launcher.description'),
+      url,
+      groups: l.groups == null ? [...new Set(['admins', ...signIn.groups])] : knownGroups(l.groups, 'launcher.groups'),
+      sso: l.sso == null ? ['oidc', 'forward-auth', 'header'].includes(signIn.mode) : c.bool(l.sso, 'launcher.sso'),
+    };
+  }
+
+  // health: a path on the app (checked on its upstream, not through the proxy), false, or { path, expect }.
+  let health = false;
+  if (a.health !== false && (a.health != null || upstream)) {
+    const h = a.health == null ? {} : typeof a.health === 'string' ? { path: a.health } : c.object(a.health, 'health');
+    for (const k of Object.keys(h)) if (!['path', 'expect'].includes(k)) c.fail(`health: unknown key "${k}"`);
+    if (!upstream) c.fail('health needs upstream: it is checked there');
+    const expect = h.expect == null ? null : c.list(Array.isArray(h.expect) ? h.expect : [h.expect], 'health.expect');
+    if (expect) for (const [i, code] of expect.entries()) if (!Number.isInteger(code) || code < 100 || code > 599) c.fail(`health.expect[${i}] must be an HTTP status such as 200`);
+    health = { path: h.path == null ? '/' : c.match(h.path, URL_PATH, 'health.path', 'a path such as /health'), expect };
+  }
+
+  // backup: false = nothing worth copying (a cache, a stateless tool); left out = not said yet.
+  let backup = { volumes: [], paths: [], dumps: [], own: null, none: a.backup === false };
+  if (a.backup != null && a.backup !== false) {
+    const b = c.object(a.backup, 'backup');
+    for (const k of Object.keys(b)) if (!['volumes', 'paths', 'dumps', 'own'].includes(k)) c.fail(`backup: unknown key "${k}"`);
+    backup = {
+      volumes: c.list(b.volumes ?? [], 'backup.volumes').map((v, i) => c.match(v, NAME, `backup.volumes[${i}]`, 'a Docker volume name')),
+      paths: c.list(b.paths ?? [], 'backup.paths').map((p, i) => c.match(p, FOLDER, `backup.paths[${i}]`, 'a folder (absolute, or starting with ~)')),
+      dumps: c.list(b.dumps ?? [], 'backup.dumps').map((d, i) => {
+        const w = `backup.dumps[${i}]`;
+        c.object(d, w);
+        for (const k of Object.keys(d)) if (!['container', 'command', 'file'].includes(k)) c.fail(`${w}: unknown key "${k}"`);
+        return {
+          container: c.match(d.container, NAME, `${w}.container`, 'a container name'),
+          command: c.text(d.command, `${w}.command`, 400),
+          file: c.match(d.file, /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$/, `${w}.file`, 'a file name such as db.sql'),
+        };
+      }),
+      own: b.own == null ? null : c.text(b.own, 'backup.own', 300),
+      none: false,
+    };
+  }
+
+  const catalog = a.catalog == null ? null : c.match(a.catalog, ID, 'catalog', 'an app id of the catalog');
+  if (catalog && catalogIds && !catalogIds.includes(catalog)) c.fail(`catalog: "${catalog}" is not in catalog/apps/`);
+  const module = a.module == null ? null : c.match(a.module, ID, 'module', 'a module id');
+  if (module && modules && !modules.includes(module)) c.fail(`module: "${module}" is not in modules/`);
+
+  let charlie = null;
+  if (a.charlie != null) {
+    const ch = c.object(a.charlie, 'charlie');
+    for (const k of Object.keys(ch)) if (!['mcp', 'agents'].includes(k)) c.fail(`charlie: unknown key "${k}"`);
+    charlie = {
+      mcp: c.list(ch.mcp ?? [], 'charlie.mcp').map((x, i) => {
+        c.object(x, `charlie.mcp[${i}]`);
+        return { name: c.match(x.name, /^[a-z][a-z0-9_-]{0,40}$/, `charlie.mcp[${i}].name`, 'a short name'), url: c.match(x.url, /^https?:\/\/[^\s"'<>]+$/, `charlie.mcp[${i}].url`, 'an address') };
+      }),
+      agents: c.list(ch.agents ?? [], 'charlie.agents').map((x, i) => c.text(x, `charlie.agents[${i}]`, 60)),
+    };
+  }
+
+  return {
+    id,
+    file,
+    name,
+    description: a.description == null ? '' : c.text(a.description, 'description'),
+    template,
+    runs,
+    project,
+    composeProject,
+    containers,
+    upstream,
+    hosts,
+    signIn,
+    launcher,
+    health,
+    backup,
+    catalog,
+    module,
+    charlie,
+    notes: a.notes == null ? '' : c.text(a.notes, 'notes', 600),
+  };
+}
+
+// ── Facts and checks
+
+/** host:port of an upstream, without the scheme. */
+export const hostPort = (u) => u.replace(/^https?:\/\//i, '').toLowerCase();
+
+/** Does a host (maybe *.example.com) cover a name? */
+export function hostCovers(pattern, name) {
+  if (pattern === name) return true;
+  if (pattern.startsWith('*.') && !name.startsWith('*.')) {
+    const base = pattern.slice(2);
+    return name.endsWith(`.${base}`) && !name.slice(0, -base.length - 1).includes('.');
+  }
+  return false;
+}
+
+/** Where the app's health is checked from the server, and through what: a probe target for scripts/apps-facts.sh. */
+// Sent with the app's first address as Host, as the proxy does: WordPress, Akaunting and others answer by it.
+export function healthTarget(app) {
+  if (!app.health || !app.upstream) return null;
+  const https = /^https:/i.test(app.upstream);
+  const [host, port] = hostPort(app.upstream).split(':');
+  const vhost = app.hosts.find((h) => !h.startsWith('*.'));
+  let t;
+  if (['host.docker.internal', 'localhost', '127.0.0.1'].includes(host)) t = { kind: 'U', target: `${https ? 'https' : 'http'}://127.0.0.1:${port}${app.health.path}` };
+  else if (app.runs === 'external') t = { kind: 'U', target: `${https ? 'https' : 'http'}://${host}:${port}${app.health.path}` };
+  else t = { kind: 'C', target: `${host}:${port}${app.health.path}` };
+  return { ...t, key: `${t.kind} ${t.target}${vhost ? ` ${vhost}` : ''}` };
+}
+
+/** Everything scripts/apps-facts.sh should try for these apps: health on the upstream, each address through the proxy. */
+export function probeTargets(apps) {
+  const out = [];
+  for (const a of apps) {
+    const h = healthTarget(a);
+    if (h) out.push(h.key);
+    const host = a.hosts.find((x) => !x.startsWith('*.'));
+    if (host) {
+      out.push(`R ${host} /`);
+      for (const p of a.signIn.public) out.push(`R ${host} ${p}`);
+    }
+  }
+  return [...new Set(out)];
+}
+
+/** NPM's proxy hosts from `grep -H` lines of /data/nginx/proxy_host/*.conf (scripts/apps-facts.sh). */
+export function parseNpm(lines) {
+  const byFile = new Map();
+  for (const line of lines) {
+    const i = line.indexOf(':');
+    if (i < 0) continue;
+    const file = line.slice(0, i).replace(/^.*\//, '');
+    const text = line.slice(i + 1).trim();
+    if (!byFile.has(file)) byFile.set(file, { id: file.replace(/\.conf$/, ''), hosts: [], upstream: null, auth: false, scheme: 'http', locations: [], redirect: null });
+    const r = byFile.get(file);
+    let mm;
+    if ((mm = text.match(/^server_name\s+([^;]+);/)) && !r.hosts.length) r.hosts = mm[1].trim().split(/\s+/).map((h) => h.toLowerCase());
+    else if ((mm = text.match(/^set \$forward_scheme\s+(\S+?);/)) && !r._scheme) r.scheme = r._scheme = mm[1];
+    else if ((mm = text.match(/^set \$server\s+"?([^";\s]+)"?;/)) && !r._server) r._server = mm[1];
+    else if ((mm = text.match(/^set \$port\s+(\d+);/)) && !r._port) r._port = mm[1];
+    else if ((mm = text.match(/^location\s+(\S+)/))) r.locations.push(mm[1]);
+    // An address that only sends people on (advanced config: location / { return 301 https://other$request_uri; })
+    if ((mm = text.match(/^location\s+\/\s*\{\s*return\s+30[1278]\s+(\S+?);/)) && !r.redirect) r.redirect = mm[1];
+    if (/authelia/i.test(text)) r.auth = true;
+  }
+  return [...byFile.values()].map(({ _scheme, _server, _port, ...r }) => ({ ...r, upstream: _server && _port ? `${_server}:${_port}`.toLowerCase() : null }));
+}
+
+/** The routes in a Caddyfile written by scripts/config.mjs: one block per site, hosts first. */
+export function parseCaddy(text) {
+  const routes = [];
+  let cur = null;
+  let depth = 0;
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    if (depth === 0 && line.endsWith('{') && line !== '{') {
+      const hosts = line.slice(0, -1).split(/[,\s]+/).filter(Boolean).map((h) => h.replace(/^https?:\/\//, '').toLowerCase());
+      cur = { id: hosts[0], hosts, upstream: null, auth: false, locations: [] };
+      depth = 1;
+      continue;
+    }
+    if (line === '{' && depth === 0) {
+      depth = 1; // the global options block
+      cur = null;
+      continue;
+    }
+    if (depth === 1 && cur) {
+      let mm;
+      if ((mm = line.match(/^reverse_proxy\s+(\S+)/)) && !cur.upstream && mm[1] !== '{') cur.upstream = mm[1].toLowerCase();
+      if (/^forward_auth\b/.test(line)) cur.auth = true;
+    }
+    depth += (line.match(/\{/g) || []).length - (line.match(/\}/g) || []).length;
+    if (depth === 0) {
+      if (cur && cur.upstream && !cur.upstream.startsWith('authelia:')) routes.push(cur);
+      cur = null;
+    }
+  }
+  return routes;
+}
+
+/** Authelia's rules and clients from its generated configuration (already parsed). */
+export function autheliaFacts(conf) {
+  const rules = (conf?.access_control?.rules ?? []).map((r) => ({
+    domains: [].concat(r.domain ?? []).map((d) => String(d).toLowerCase()),
+    policy: r.policy,
+    subjects: [].concat(r.subject ?? []).flat().map(String),
+    resources: [].concat(r.resources ?? []).map(String),
+  }));
+  const oidc = conf?.identity_providers?.oidc ?? {};
+  const policies = oidc.authorization_policies ?? {};
+  const clients = (oidc.clients ?? []).map((cl) => ({
+    id: cl.client_id,
+    policy: cl.authorization_policy,
+    redirects: (cl.redirect_uris ?? []).map(String),
+    subjects: (policies[cl.authorization_policy]?.rules ?? []).flatMap((r) => [].concat(r.subject ?? []).flat().map(String)),
+  }));
+  return { rules, clients };
+}
+
+function probeOk(p, expect) {
+  if (!p) return false;
+  const code = Number(p.code);
+  if (expect) return expect.includes(code);
+  return code >= 200 && code < 400 ? true : code === 401;
+}
+
+const hostOf = (url) => {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+};
+
+/**
+ * How far Berlina already looks after one app. ctx: { launcher, routes, proxyType, probes (Map "K target" ->
+ * {code, location}), monitors, authelia, signInHosts, modulesOn, containers, ips (Map ip -> container) };
+ * any fact can be null when it couldn't be read (then that step is "unknown").
+ * Returns { level, steps: [{ step, state: ok|na|missing|unknown, notes: [m(es, en)] }] }.
+ */
+export function evaluate(app, ctx) {
+  const steps = [];
+  const add = (step, state, ...notes) => steps.push({ step, state, notes });
+  const host = app.hosts.find((h) => !h.startsWith('*.'));
+
+  // 1 link
+  if (!app.launcher) add('link', 'na');
+  else {
+    const want = hostOf(app.launcher.url);
+    const found = (ctx.launcher ?? []).some((l) => hostOf(l.url) === want || app.hosts.some((h) => hostCovers(h, hostOf(l.url))));
+    if (found) add('link', 'ok');
+    else add('link', 'missing', m(`No está en la página de inicio de Berlina (${app.launcher.url}).`, `Not on Berlina's home page (${app.launcher.url}).`));
+  }
+
+  // 2 published
+  let route = null;
+  const hostRoutes = new Map();
+  if (!app.hosts.length) add('published', 'na');
+  else if (!ctx.routes) add('published', 'unknown', m('No se pudieron leer las rutas del proxy.', "Couldn't read the proxy's routes."));
+  else {
+    const notes = [];
+    for (const h of app.hosts) {
+      const r = ctx.routes.find((x) => x.hosts.includes(h)) ?? ctx.routes.find((x) => x.hosts.some((p) => hostCovers(p, h)));
+      if (!r) {
+        notes.push(m(`${h}: el proxy no tiene ruta.`, `${h}: the proxy has no route.`));
+        continue;
+      }
+      if (r.redirect) {
+        const to = hostOf(r.redirect.replace(/\$\w+/g, ''));
+        if (!app.hosts.includes(to)) notes.push(m(`${h}: el proxy la redirige a ${r.redirect}, fuera de esta app.`, `${h}: the proxy redirects it to ${r.redirect}, outside this app.`));
+        continue;
+      }
+      route ??= r;
+      hostRoutes.set(h, r);
+      if (app.upstream && r.upstream && !sameUpstream(r.upstream, app.upstream, ctx.ips)) {
+        notes.push(m(`${h}: el proxy la envía a ${r.upstream}; el archivo dice ${hostPort(app.upstream)}.`, `${h}: the proxy sends it to ${r.upstream}; the file says ${hostPort(app.upstream)}.`));
+      }
+    }
+    const p = host && ctx.probes?.get(`R ${host} /`);
+    if (host && ctx.probes && (!p || p.code === '000' || Number(p.code) >= 500)) {
+      notes.push(m(`https://${host}/ no responde (${p ? p.code : 'sin prueba'}).`, `https://${host}/ doesn't answer (${p ? p.code : 'not tried'}).`));
+    }
+    add('published', notes.length ? 'missing' : 'ok', ...notes);
+  }
+
+  // 3 watched
+  {
+    const notes = [];
+    const unk = [];
+    const claims = app.composeProject || app.containers.length;
+    if (claims && !ctx.containers) unk.push(m('No se pudo ver qué contenedores corren.', "Couldn't see which containers run."));
+    else if (claims) {
+      const mine = ownContainers(app, ctx.containers);
+      const down = mine.filter((x) => x.state !== 'running').map((x) => x.name);
+      if (down.length) notes.push(m(`Contenedores parados: ${down.join(', ')}.`, `Stopped containers: ${down.join(', ')}.`));
+      if (!mine.length) notes.push(m('No hay ningún contenedor suyo en este servidor.', 'None of its containers is on this server.'));
+    }
+    const t = healthTarget(app);
+    if (t && !ctx.probes) unk.push(m('No se probó su salud.', 'Its health was not tried.'));
+    else if (t) {
+      const p = ctx.probes.get(t.key);
+      if (!probeOk(p, app.health.expect)) notes.push(m(`La comprobación de salud falla: ${t.target} → ${p ? p.code : 'sin respuesta'}.`, `The health check fails: ${t.target} → ${p ? p.code : 'no answer'}.`));
+    }
+    const mineNames = ctx.containers ? ownContainers(app, ctx.containers).map((x) => x.name) : [];
+    const isKuma = ctx.containers ? ownContainers(app, ctx.containers).some((x) => /uptime-kuma/.test(x.image ?? '')) : false;
+    if (isKuma) notes.push(info('Kuma no puede vigilarse a sí misma: añade una comprobación desde fuera.', "Kuma can't watch itself: add a check from outside."));
+    else if (app.hosts.length || app.upstream) {
+      if (ctx.monitors == null) unk.push(m('No se pudieron leer los monitores de Uptime Kuma.', "Couldn't read Uptime Kuma's monitors."));
+      else if (!ctx.monitors.some((mo) => monitorCovers(mo, app, ctx.ips, mineNames))) notes.push(m('Uptime Kuma no la vigila.', "Uptime Kuma doesn't check it."));
+    }
+    const nothing = !claims && !t && !app.hosts.length && !app.upstream;
+    const blocking = notes.filter((n) => !n.info);
+    add('watched', nothing ? 'na' : blocking.length ? 'missing' : unk.length ? 'unknown' : 'ok', ...notes, ...unk);
+  }
+
+  // 4 protected: sign-in as the file says, and in Berlina's nightly copy
+  {
+    const notes = [];
+    let unknown = false;
+    const mode = app.signIn.mode;
+    if (mode === 'forward-auth' || mode === 'header') {
+      for (const [h, r] of hostRoutes) if (!r.auth) notes.push(m(`El proxy no pone el inicio de sesión de Berlina delante de ${h}.`, `The proxy doesn't put Berlina's login in front of ${h}.`));
+      if (!ctx.authelia) unknown = true;
+      else {
+        const rules = ctx.authelia.rules.filter((r) => r.policy !== 'deny' && r.domains.some((d) => app.hosts.some((h) => hostCovers(d, h) || d === h)));
+        if (!rules.length) notes.push(m(`Authelia no tiene reglas para ${host}.`, `Authelia has no rules for ${host}.`));
+        const subjects = new Set(rules.flatMap((r) => r.subjects));
+        const missingGroups = app.signIn.groups.filter((g) => g !== 'admins' && !subjects.has(`group:${g}`));
+        if (rules.length && missingGroups.length) notes.push(m(`Las reglas de Authelia no dejan entrar a: ${missingGroups.join(', ')}.`, `Authelia's rules don't let in: ${missingGroups.join(', ')}.`));
+      }
+      if (host && ctx.probes) {
+        const p = ctx.probes.get(`R ${host} /`);
+        const toLogin = p && (p.code === '401' || (ctx.signInHosts ?? []).includes(hostOf(p.location)));
+        const elsewhere = p && /^30[1278]$/.test(p.code) && hostOf(p.location) && hostOf(p.location) !== host;
+        if (p && p.code !== '000' && Number(p.code) < 500 && !toLogin && !elsewhere) notes.push(m(`https://${host}/ abre sin pedir el inicio de sesión de Berlina (${p.code}).`, `https://${host}/ opens without Berlina's login (${p.code}).`));
+        for (const path of app.signIn.public) {
+          const q = ctx.probes.get(`R ${host} ${path}`);
+          if (q && (q.code === '401' || (ctx.signInHosts ?? []).includes(hostOf(q.location)))) notes.push(m(`${path} debería abrir sin inicio de sesión, pero lo pide.`, `${path} should open without logging in, but asks for it.`));
+        }
+      }
+    } else if (mode === 'oidc') {
+      if (!ctx.authelia) unknown = true;
+      else {
+        const cl = ctx.authelia.clients.find((x) => (app.signIn.client && x.id === app.signIn.client) || x.redirects.some((u) => app.hosts.some((h) => hostCovers(h, hostOf(u)))));
+        if (!cl) notes.push(m('Authelia no tiene un cliente OIDC para ella.', 'Authelia has no OIDC client for it.'));
+        else {
+          const missingGroups = app.signIn.groups.filter((g) => g !== 'admins' && !cl.subjects.includes(`group:${g}`));
+          if (cl.subjects.length && missingGroups.length) notes.push(m(`La política OIDC de «${cl.id}» no deja entrar a: ${missingGroups.join(', ')}.`, `OIDC client "${cl.id}"'s policy doesn't let in: ${missingGroups.join(', ')}.`));
+        }
+      }
+    }
+    const declared = app.backup.volumes.length + app.backup.paths.length + app.backup.dumps.length > 0;
+    const moduleOn = app.module && ctx.modulesOn?.includes(app.module);
+    if (!moduleOn && !app.backup.none) {
+      if (!declared && !app.backup.own) notes.push(m('El archivo no dice qué copiar (backup).', "The file doesn't say what to copy (backup)."));
+      else notes.push(m('La copia nocturna de Berlina aún no incluye apps conectadas (fase 4).', "Berlina's nightly copy doesn't include connected apps yet (phase 4)."));
+      if (app.backup.own) notes.push(info(`Hoy se copia por su cuenta: ${app.backup.own}`, `Copied on its own today: ${app.backup.own}`));
+    }
+    const blocking = notes.filter((n) => !n.info);
+    if (unknown) notes.push(m("No se pudo leer la configuración de Authelia (authelia/generated/configuration.yml).", "Couldn't read Authelia's configuration (authelia/generated/configuration.yml)."));
+    add('protected', blocking.length ? 'missing' : unknown ? 'unknown' : 'ok', ...notes);
+  }
+
+  // 5 managed
+  if (app.module && ctx.modulesOn?.includes(app.module)) add('managed', 'ok');
+  else if (app.module) add('managed', 'missing', m(`Existe el módulo «${app.module}»: falta pasarla a él con sus datos.`, `Module "${app.module}" exists: move it there with its data.`));
+  else add('managed', 'missing', m('Berlina aún no tiene un módulo para ella.', 'Berlina has no module for it yet.'));
+
+  let level = 0;
+  for (const s of steps) {
+    if (s.state === 'ok' || s.state === 'na') level++;
+    else break;
+  }
+  return { level, steps };
+}
+
+function sameUpstream(routeUp, fileUp, ips) {
+  const a = hostPort(routeUp);
+  const b = hostPort(fileUp);
+  if (a === b) return true;
+  const [ah, ap] = a.split(':');
+  const [bh, bp] = b.split(':');
+  if (ap !== bp) return false;
+  return ips?.get(ah) === bh || ips?.get(bh) === ah;
+}
+
+export function monitorCovers(mo, app, ips, mine = []) {
+  const h = hostOf(mo.url);
+  if (h && app.hosts.some((x) => hostCovers(x, h))) return true;
+  // A monitor on one of the app's containers by its address (e.g. http://10.0.0.2:81/api/).
+  if (mine.includes(ips?.get(h || mo.hostname))) return true;
+  if (!app.upstream) return false;
+  const [uh, up] = hostPort(app.upstream).split(':');
+  let port = '';
+  try {
+    port = new URL(mo.url).port;
+  } catch {
+    port = mo.port ?? '';
+  }
+  const mh = h || mo.hostname;
+  if (!mh || String(port || mo.port) !== up) return false;
+  return mh === uh || ips?.get(mh) === uh;
+}
+
+/** The containers an app claims: its compose project's and the ones it names. */
+export function ownContainers(app, containers) {
+  return containers.filter((x) => (app.composeProject && x.project === app.composeProject) || app.containers.includes(x.name));
+}

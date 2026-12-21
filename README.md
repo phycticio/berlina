@@ -37,7 +37,7 @@ then run it. Step by step:
 - [Installing on Ubuntu](docs/install-ubuntu.md) · [Installing on a Mac](docs/install-mac.md)
 - [After the install](docs/after-install.md): signing in, people, drives, apps
 - [Backups, updates and help](docs/maintenance.md)
-- [Apps: Uptime Kuma and Charlie](docs/apps.md)
+- [Apps: Uptime Kuma, Charlie and Immich](docs/apps.md) · [Connected apps: what already runs on the server](docs/connected-apps.md)
 - [When something goes wrong](docs/troubleshooting.md)
 
 ## What you need

@@ -64,6 +64,9 @@ jobs:
       - name: Sign in with two factors
         run: sudo bash tests/install/2fa.sh tester /root/admin.pw
 
+      - name: Connected apps (berlina apps check)
+        run: sudo bash tests/install/apps.sh
+
       - name: Logs on failure
         if: failure()
         run: |
