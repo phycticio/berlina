@@ -21,6 +21,10 @@ rsync -a --delete \
 
 ssh "$BERLINA_SSH" "export PATH=/Applications/Docker.app/Contents/Resources/bin:/opt/homebrew/bin:\$PATH
   set -e; cd '$BERLINA_DIR'
+  # bin/berlina finds the app's image in release.env and, on a Mac, the control folder and Colima profile in
+  # .mac-dirs; install.sh writes both, so a server deployed from here gets them written each time (rsync removes them).
+  printf 'BERLINA_APP_IMAGE=%s\n' \"\$(docker compose config --images app)\" >release.env
+  if [ '$BERLINA_PLATFORM' != linux ]; then printf 'BERLINA_CONTROL_DIR=%s\nBERLINA_COLIMA_PROFILE=%s\n' '$BERLINA_CONTROL' '$BERLINA_COLIMA_PROFILE' >.mac-dirs; fi
   if [ '$BERLINA_PLATFORM' = linux ]; then su=sudo; etc=/etc/berlina; else su=; etc='$BERLINA_CONTROL/etc'; fi
   # bin/berlina (backup, restore, apps…) reads the settings where an installed Berlina keeps them: <control_dir>/etc
   # on a Mac, /etc/berlina on Linux. A server deployed from here gets berlina.yaml and apps.d/ copied there each time.
