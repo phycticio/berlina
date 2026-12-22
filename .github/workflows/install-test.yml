@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/free-ports
 
       - name: Build the app image (type checks and tests run inside)
         run: docker build -t berlina-app:ci app
