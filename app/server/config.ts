@@ -27,7 +27,8 @@ export const config = {
   dbPath: process.env.BERLINA_DB ?? '/data/berlina.sqlite',
   metricsDbPath: process.env.BERLINA_METRICS_DB ?? '/data/metrics.sqlite', // resource history and Docker events
   procDir: process.env.BERLINA_PROC ?? '/proc', // the Colima VM's /proc (not namespaced in the container)
-  npmLogsDir: process.env.BERLINA_NPM_LOGS ?? '/npm-logs', // NPM's logs folder, read-only (proxy_data volume, subpath logs)
+  // The proxy's access logs, read-only: Caddy's (caddy_logs volume) or NPM's logs folder (proxy_data volume, subpath logs).
+  npmLogsDir: process.env.BERLINA_PROXY_LOGS ?? process.env.BERLINA_NPM_LOGS ?? '/npm-logs',
   accessDbPath: process.env.BERLINA_ACCESS_DB ?? '/data/access.sqlite',
   get autheliaUsersFile(): string {
     return process.env.BERLINA_AUTHELIA_USERS_FILE ?? '/authelia-users/users_database.yml';

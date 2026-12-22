@@ -35,7 +35,7 @@ import { RESOLUTIONS, VM, collector, pickResolution, querySeries, sparklines, st
  * proxy (every site, Berlina included, goes offline). Restarting them is allowed after typing the name.
  */
 const SELF = new Set(['berlina_app', 'berlina_authelia', 'berlina_socket_proxy']);
-const GATEWAY = new Set(['proxy_app']);
+const GATEWAY = new Set(['berlina_caddy', 'proxy_app']); // Berlina's Caddy, or Nginx Proxy Manager where it still runs
 
 export type Protection = 'self' | 'gateway' | null;
 export function protectionOf(name: string): Protection {

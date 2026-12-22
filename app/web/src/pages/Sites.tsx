@@ -1,5 +1,5 @@
-// NPM access logs: every site NPM serves, its traffic by status class, and per site the top paths, IPs, user
-// agents and referrers, the requests themselves, and NPM's error log for it.
+// The proxy's access logs (Berlina's Caddy, or NPM): every site it serves, its traffic by status class, and per site
+// the top paths, IPs, user agents and referrers, the requests themselves, and NPM's error log for it (Caddy has none).
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { api } from '../api';
 import { TimeChart, type ChartSeries } from '../charts';
@@ -128,10 +128,10 @@ export function Sites() {
         <h1>Sites</h1>
       </div>
       <p className="muted lead">
-        Every request NPM answered, from its access logs. Lines are kept 14 days, counts 90 days.
+        Every request the proxy answered, from its access logs. Lines are kept 14 days, counts 90 days.
         {indexer?.at ? ` Read ${ago(indexer.at)}.` : ''}
       </p>
-      {indexer?.error && <p className="error">Reading NPM’s logs failed: {indexer.error}</p>}
+      {indexer?.error && <p className="error">Reading the proxy’s logs failed: {indexer.error}</p>}
       <div className="toolbar">
         <RangePicker value={range} onChange={setRange} />
       </div>
@@ -231,7 +231,7 @@ export function SitePage({ site }: { site: string }) {
               · sent to <span className="mono">{info.upstream}</span>
             </>
           )}{' '}
-          · NPM <span className="mono">{site}</span>
+          · proxy <span className="mono">{site}</span>
         </p>
       )}
       <SiteDetail site={site} />
@@ -267,7 +267,7 @@ export function SiteDetail({ site }: { site: string }) {
           [
             ['overview', 'Overview'],
             ['requests', 'Requests'],
-            ['errors', 'NPM error log'],
+            ['errors', 'Proxy error log'],
           ] as const
         ).map(([t, label]) => (
           <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>
@@ -569,7 +569,7 @@ function ErrorLog({ site }: { site: string }) {
   );
 }
 
-/** The container page's Access tab: the NPM sites that send traffic straight to this container. */
+/** The container page's Access tab: the proxy's sites that send traffic straight to this container. */
 export function ContainerAccess({ name }: { name: string }) {
   const [sites, setSites] = useState<SiteSummary[] | null>(null);
   const [pick, setPick] = useState<string | null>(null);
@@ -582,7 +582,7 @@ export function ContainerAccess({ name }: { name: string }) {
   if (!sites.length)
     return (
       <p className="muted">
-        No NPM site sends its traffic straight to this container. Sites that go through host.docker.internal (a published port) are on the{' '}
+        No proxy site sends its traffic straight to this container. Sites that go through host.docker.internal (a published port) are on the{' '}
         <Link to="/sites">Sites</Link> page.
       </p>
     );

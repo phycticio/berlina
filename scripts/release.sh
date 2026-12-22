@@ -4,6 +4,8 @@
 #   bash scripts/release.sh VERSION APP_IMAGE SIGNING_KEY.pem OUT_DIR
 #     APP_IMAGE        the app image installs pull, pinned by digest: ghcr.io/<owner>/berlina-app@sha256:…
 #                      (the images workflow prints it); a local name such as berlina-app:0.1.0 for tests
+#     CADDY_IMAGE      (optional, from the environment) Berlina's Caddy image, pinned the same way
+#                      (ghcr.io/<owner>/berlina-caddy@sha256:…); without it, installs build caddy/ themselves
 #     SIGNING_KEY.pem  Berlina's release key (Ed25519, private). Keep it offline; make one once with:
 #                      openssl genpkey -algorithm ed25519 -out berlina-release.pem
 # Needs OpenSSL 3 or newer (Homebrew's on a Mac) and git. Only committed files go in (a release is made from a
@@ -36,6 +38,7 @@ tar -cf - -T "$STAGE/files" | tar -xf - -C "$STAGE/$NAME"
 PUB=$("$OPENSSL" pkey -in "$KEY" -pubout)
 # The public key travels in release.env too: `berlina update` checks the next release with the key it already has.
 printf 'BERLINA_VERSION=%s\nBERLINA_APP_IMAGE=%s\nBERLINA_RELEASE_PUBKEY=%s\n' "$VERSION" "$IMAGE" "$(printf '%s\n' "$PUB" | base64 | tr -d '\n')" >"$STAGE/$NAME/release.env"
+if [ -n "${CADDY_IMAGE:-}" ]; then printf 'BERLINA_CADDY_IMAGE=%s\n' "$CADDY_IMAGE" >>"$STAGE/$NAME/release.env"; fi
 chmod +x "$STAGE/$NAME/bin/berlina"
 COPYFILE_DISABLE=1 tar --no-xattrs -czf "$OUT/$NAME.tar.gz" -C "$STAGE/$NAME" . 2>/dev/null \
   || COPYFILE_DISABLE=1 tar -czf "$OUT/$NAME.tar.gz" -C "$STAGE/$NAME" .

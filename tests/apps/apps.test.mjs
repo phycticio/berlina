@@ -501,3 +501,108 @@ test('config.mjs: the files write Authelia\'s rules, policies and clients; berli
   write();
   assert.throws(run, /photos\.yaml: module immich already has the OIDC client "immich"/);
 });
+
+// ── Phase 11.5: Berlina's Caddy publishes the connected apps
+
+test('proxy: redirects, limits, an allow-list, headers from secrets, a network; mistakes are named', () => {
+  const site = 'name: Site\nruns: external\nupstream: web:80\nhosts: [www.example.com, "*.example.com"]\nsign_in: { mode: own }\n';
+  const a = one({ 'site.yaml': `${site}proxy:\n  redirect_from: [example.com]\n  max_body: 32MB\n  stream: true\n  allow: { methods: [get, HEAD], paths: [/api/x, /static/*] }\n  headers: { X-Gate: { secret: site-gate } }\n  network: web_net\n  address: 10.9.0.2\n  snippet: site.caddy\n` }, 'site');
+  assert.deepEqual(a.proxy, {
+    publish: true,
+    redirectFrom: [{ from: 'example.com', to: 'www.example.com' }],
+    maxBody: '32MB',
+    stream: true,
+    allow: { methods: ['GET', 'HEAD'], paths: ['/api/x', '/static/*'] },
+    headers: [{ name: 'X-Gate', secret: 'site-gate' }],
+    network: 'web_net',
+    address: '10.9.0.2',
+    snippet: 'site.caddy',
+  });
+  const mapped = one({ 'm.yaml': 'name: M\nruns: external\nupstream: web:80\nhosts: [example.org, www.example.net]\nsign_in: { mode: own }\nproxy: { redirect_from: { example.net: www.example.net } }\n' }, 'm');
+  assert.deepEqual(mapped.proxy.redirectFrom, [{ from: 'example.net', to: 'www.example.net' }]);
+  assert.equal(one({ 'n.yaml': 'name: N\nruns: external\nupstream: web:80\nhosts: [n.example.com]\nsign_in: { mode: own }\nproxy: false\n' }, 'n').proxy.publish, false);
+  const bad = (proxy) => loadApps(dirWith({ 'b.yaml': `${site}proxy: ${proxy}\n` }), opts).problems.join('\n');
+  assert.match(bad('{ redirect_from: [www.example.com] }'), /is in hosts too/);
+  assert.match(bad('{ redirect_from: { a.example.org: other.example.org } }'), /send people to one of hosts/);
+  assert.match(bad('{ max_body: lots }'), /proxy\.max_body must be a size/);
+  assert.match(bad('{ allow: { methods: [BREW] } }'), /proxy\.allow\.methods\[0\] must be one of/);
+  assert.match(bad('{ headers: { Remote-User: { secret: x } } }'), /not a header Berlina can set/);
+  assert.match(bad('{ headers: { X-A: plain } }'), /proxy\.headers\.X-A must be a mapping/);
+  assert.match(bad('{ address: 10.0.0.2 }'), /proxy\.address needs proxy\.network/);
+  assert.match(bad('{ snippet: ../x }'), /proxy\.snippet must be a file name/);
+  assert.match(bad('{ tls: off }'), /proxy: unknown key "tls"/);
+  // A redirect address is an address: two files can't both have it.
+  const two = loadApps(dirWith({ 'a.yaml': `${site}proxy: { redirect_from: [example.com] }\n`, 'z.yaml': 'name: Z\nruns: external\nupstream: z:80\nhosts: [example.com]\nsign_in: { mode: own }\n' }), opts);
+  assert.match(two.problems.join('\n'), /z\.yaml: example\.com is already in a\.yaml/);
+});
+
+test('config.mjs with Caddy: each app\'s site, the login with forged headers removed, redirects, the theme; clashes stop the render', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { cpSync, mkdirSync, symlinkSync, existsSync, rmSync } = await import('node:fs');
+  const work = mkdtempSync(join(tmpdir(), 'cfg-'));
+  for (const f of ['scripts', 'modules', 'catalog', 'connect', 'authelia', 'caddy', 'compose.yaml']) if (existsSync(join(root, f))) cpSync(join(root, f), join(work, f), { recursive: true, filter: (p) => !p.includes('/generated') });
+  mkdirSync(join(work, 'app'));
+  cpSync(join(root, 'app', 'package.json'), join(work, 'app', 'package.json'));
+  symlinkSync(join(root, 'app', 'node_modules'), join(work, 'app', 'node_modules'));
+  const etc = mkdtempSync(join(tmpdir(), 'etc-'));
+  const settings = YAML.parse(readFileSync(join(root, 'berlina.example.yaml'), 'utf8'));
+  settings.proxy = { type: 'caddy', tls: 'acme', email: 'ops@example.com', trusted_proxies: 'cloudflare' };
+  const write = () => writeFileSync(join(etc, 'berlina.yaml'), YAML.stringify(settings));
+  write();
+  const d = join(etc, 'apps.d');
+  mkdirSync(d);
+  writeFileSync(join(d, 'music.yaml'), 'name: Music\nruns: compose\ncontainers: [navidrome]\nupstream: navidrome:4533\nhosts: [music.example.com]\nsign_in: { mode: header, groups: [family], public: [/rest/] }\nproxy: { network: music_auth, address: 10.9.0.2 }\nmonitor: false\n');
+  writeFileSync(join(d, 'shop.yaml'), 'name: Shop\nruns: external\nupstream: http://shop.lan:8080\nhosts: [www.shop.example.org]\nsign_in: { mode: own }\nproxy: { redirect_from: [shop.example.org], allow: { methods: [GET, HEAD] }, max_body: 2MB, headers: { X-Gate: { secret: shop-gate } } }\nmonitor: false\n');
+  const run = () => execFileSync(process.execPath, [join(work, 'scripts', 'config.mjs'), join(etc, 'berlina.yaml')], { cwd: work, stdio: 'pipe' }).toString();
+  run();
+  const caddyfile = readFileSync(join(work, 'caddy', 'generated', 'Caddyfile'), 'utf8');
+  const site = (host) => caddyfile.slice(caddyfile.indexOf(`\n${host} {`), caddyfile.indexOf('\n}\n', caddyfile.indexOf(`\n${host} {`)));
+  const music = site('music.example.com');
+  assert.ok(music.indexOf('request_header -Remote-User') < music.indexOf('forward_auth authelia:9091'), 'what a visitor sends as Remote-User is removed before the login');
+  assert.match(music, /uri \/api\/authz\/forward-auth\?authelia_url=https:\/\/auth\.example\.com\//);
+  assert.match(music, /copy_headers Remote-User Remote-Groups Remote-Email Remote-Name/);
+  assert.match(music, /reverse_proxy navidrome:4533\n/);
+  const shop = site('www.shop.example.org');
+  assert.doesNotMatch(shop, /forward_auth/, 'own sign-in: no login in front');
+  assert.match(shop, /@not_allowed not method GET HEAD\n\t\trespond @not_allowed 405/);
+  assert.match(shop, /max_size 2MB/);
+  assert.match(shop, /header_up X-Gate \{file\.\/proxy-secrets\/shop-gate\}/);
+  assert.match(site('shop.example.org'), /redir https:\/\/www\.shop\.example\.org\{uri\} 301/);
+  assert.match(site('auth.example.com'), /replace "<\/head>" `<link rel="stylesheet" href="\/berlina-theme\/theme\.css\?v=[0-9a-f]{10}"/, 'Berlina\'s look on the sign-in pages');
+  assert.match(caddyfile, /trusted_proxies static 173\.245\.48\.0\/20 .* 2c0f:f248::\/32\n\t\tclient_ip_headers CF-Connecting-IP X-Forwarded-For/);
+  assert.match(caddyfile, /output file \/var\/log\/caddy\/caddy-app-music_access\.log/);
+  // apps check reads the same file back.
+  const routes = parseCaddy(caddyfile);
+  assert.deepEqual(routes.filter((r) => r.id !== 'berlina.example.com').map((r) => [r.id, r.upstream, r.auth, r.redirect]), [
+    ['music.example.com', 'navidrome:4533', true, null],
+    ['www.shop.example.org', 'http://shop.lan:8080', false, null],
+    ['shop.example.org', null, false, 'https://www.shop.example.org$request_uri'],
+  ]);
+  const compose = YAML.parse(readFileSync(join(work, 'compose.override.yaml'), 'utf8'));
+  assert.deepEqual(compose.services.caddy.networks.music_auth, { ipv4_address: '10.9.0.2' }, 'Caddy takes the address the app trusts');
+  assert.deepEqual(compose.networks.music_auth, { external: true });
+  assert.ok(compose.services.caddy.volumes.includes('/var/lib/berlina-control/secrets/proxy:/proxy-secrets:ro') || compose.services.caddy.volumes.some((v) => v.endsWith('/secrets/proxy:/proxy-secrets:ro')));
+  assert.ok(compose.services.app.volumes.includes('caddy_logs:/proxy-logs:ro'));
+  assert.equal(compose.services.app.environment.BERLINA_PROXY_LOGS, '/proxy-logs');
+  assert.equal(compose.services.caddy.image, 'berlina-caddy:2.11.1-1');
+  assert.equal(compose.services.caddy.build, './caddy');
+  // A whole domain needs a DNS certificate; with proxy.dns the token comes from a file.
+  writeFileSync(join(d, 'all.yaml'), 'name: All\nruns: external\nupstream: all.lan:80\nhosts: ["*.example.net"]\nsign_in: { mode: own }\nmonitor: false\nlauncher: false\n');
+  assert.throws(run, /all\.yaml: \*\.example\.net needs proxy\.dns/);
+  settings.proxy.dns = 'cloudflare';
+  write();
+  run();
+  assert.match(readFileSync(join(work, 'caddy', 'generated', 'Caddyfile'), 'utf8'), /acme_dns cloudflare \{file\.\/secrets\/cloudflare\.token\}/);
+  rmSync(join(d, 'all.yaml'));
+  // Berlina's own addresses, a snippet that isn't there.
+  writeFileSync(join(d, 'mine.yaml'), 'name: Mine\nruns: external\nupstream: m.lan:80\nhosts: [auth.example.com]\nsign_in: { mode: own }\nmonitor: false\n');
+  assert.throws(run, /mine\.yaml: auth\.example\.com is already published by Berlina itself/);
+  rmSync(join(d, 'mine.yaml'));
+  writeFileSync(join(d, 'snip.yaml'), 'name: Snip\nruns: external\nupstream: s.lan:80\nhosts: [snip.example.com]\nsign_in: { mode: own }\nproxy: { snippet: snip.caddy }\nmonitor: false\n');
+  assert.throws(run, /snip\.yaml: proxy\.snippet snip\.caddy is not in .*caddy\.d/);
+  mkdirSync(join(etc, 'caddy.d'));
+  writeFileSync(join(etc, 'caddy.d', 'snip.caddy'), '\trespond /hello "hi"\n');
+  run();
+  assert.match(readFileSync(join(work, 'caddy', 'generated', 'Caddyfile'), 'utf8'), /snip\.example\.com \{[^]*?import \/etc\/caddy\/snippets\/snip\.caddy/);
+  assert.ok(YAML.parse(readFileSync(join(work, 'compose.override.yaml'), 'utf8')).services.caddy.volumes.some((v) => v.endsWith('/caddy.d:/etc/caddy/snippets:ro')));
+});

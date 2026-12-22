@@ -1,7 +1,9 @@
-# Builds Berlina's app image for amd64 and arm64 on native runners (the build runs the type checks and tests on
-# each), pushes both to GHCR by digest, then joins them under one multi-arch tag.
-#   push to main   -> ghcr.io/<owner>/berlina-app:main and :sha-<short>
-#   tag v1.2.3     -> ghcr.io/<owner>/berlina-app:1.2.3 and :1.2
+# Builds Berlina's images for amd64 and arm64 on native runners, pushes both to GHCR by digest, then joins them
+# under one multi-arch tag:
+#   berlina-app    the app (the build runs the type checks and tests on each)
+#   berlina-caddy  Caddy with the modules Berlina uses (caddy/Dockerfile)
+#   push to main   -> ghcr.io/<owner>/berlina-<image>:main and :sha-<short>
+#   tag v1.2.3     -> ghcr.io/<owner>/berlina-<image>:1.2.3 and :1.2
 # Installs pin the image by digest (PLAN-product.md, phase 3), never by a moving tag.
 name: images
 
@@ -10,26 +12,24 @@ on:
     branches: [main]
     tags: ['v*.*.*']
   pull_request:
-    paths: ['app/**', '.github/workflows/images.yml']
+    paths: ['app/**', 'caddy/**', '.github/workflows/images.yml']
 
 permissions:
   contents: read
   packages: write
-
-env:
-  IMAGE: ghcr.io/${{ github.repository_owner }}/berlina-app
 
 jobs:
   build:
     strategy:
       fail-fast: true
       matrix:
-        include:
-          - platform: linux/amd64
-            runner: ubuntu-24.04
-          - platform: linux/arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+        image: [app, caddy]
+        arch:
+          - { platform: linux/amd64, runner: ubuntu-24.04 }
+          - { platform: linux/arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.arch.runner }}
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/berlina-${{ matrix.image }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -44,13 +44,13 @@ jobs:
         id: build
         uses: docker/build-push-action@v6
         with:
-          context: app
-          platforms: ${{ matrix.platform }}
+          context: ${{ matrix.image }}
+          platforms: ${{ matrix.arch.platform }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=${{ github.event_name != 'pull_request' }}
           provenance: mode=max
           sbom: true
-          cache-from: type=gha,scope=${{ matrix.platform }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.platform }}
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch.platform }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.arch.platform }}
       - name: Keep the digest
         if: github.event_name != 'pull_request'
         run: |
@@ -60,19 +60,24 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:
-          name: digest-${{ strategy.job-index }}
+          name: digest-${{ matrix.image }}-${{ strategy.job-index }}
           path: /tmp/digests/*
           retention-days: 1
 
   merge:
     if: github.event_name != 'pull_request'
     needs: build
+    strategy:
+      matrix:
+        image: [app, caddy]
     runs-on: ubuntu-24.04
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/berlina-${{ matrix.image }}
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: /tmp/digests
-          pattern: digest-*
+          pattern: digest-${{ matrix.image }}-*
           merge-multiple: true
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3

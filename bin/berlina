@@ -503,6 +503,7 @@ render() {
   done
   # config.mjs runs inside Berlina's image (the server has no Node of its own) and writes into $CODE.
   docker run --rm --user 0 --network none -e BERLINA_APP_IMAGE="$(app_image)" \
+    -e BERLINA_CADDY_IMAGE="$(sed -n 's/^BERLINA_CADDY_IMAGE=//p' "$RELEASE_ENV" 2>/dev/null)" \
     -v "$CODE:/work" -v "$ETC:$ETC:ro" --entrypoint node "$(app_image)" \
     /work/scripts/config.mjs "$SETTINGS" | sed 's/^/  /'
 }

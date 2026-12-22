@@ -15,6 +15,15 @@ release notes say how, and `berlina update` handles it.
   `backup:` (database dumps made inside its container, Docker volumes, folders) goes in Berlina's nightly copy as a
   snapshot of its own; `sudo berlina apps restore ID FOLDER` gets one back into an empty folder, never over the app.
   A partial copy turns Uptime Kuma's backups monitor red. See [docs/connected-apps.md](docs/connected-apps.md).
+- Connected apps behind Berlina's login: each file's `sign_in` writes the app's rules into Berlina's sign-in
+  (public paths, groups, read-only groups with `read_groups`) and, with `sign_in.oidc`, its "Sign in with Berlina"
+  client (templates for Immich, Jellyfin and LibreChat). `sso:` in `berlina.yaml` is optional now.
+- With Berlina's Caddy (`proxy.type: caddy`), the connected apps are published too: each address to the app, Berlina's
+  login in front as `sign_in` says (headers a visitor sends under the user's names are dropped), redirects, upload
+  limits, allowed methods and paths, a header from a secret file, the app's Docker network (`proxy:` in its file).
+  New in `berlina.yaml`: `proxy.dns: cloudflare` (certificates by DNS record, for whole domains) and
+  `proxy.trusted_proxies: cloudflare` (the visitor's real address). Caddy is now Berlina's own image (Caddy plus
+  those modules), Berlina's look comes to the sign-in pages with Caddy, and the Sites page reads Caddy's logs.
 - Fixed: an admin's "Confirm it's you" before a risky change (people, app access, containers…) asked for the
   password or passkey again and again and never came back. Berlina asked Authelia for `max_age=0`, which Authelia
   4.39 treats as "always sign in again"; it now asks with `prompt=login` only.
