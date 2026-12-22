@@ -28,3 +28,4 @@ market/generated/
 
 # The connected apps' Kuma monitors for a Kuma Berlina doesn't run (scripts/config.mjs)
 connect/generated/
+/caddy.d/

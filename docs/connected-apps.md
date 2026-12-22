@@ -5,10 +5,10 @@ program installed on the machine itself (Jellyfin on a Mac, say), a NAS down the
 install or run them to look after them. Describe each one in a file, and Berlina can tell how far it already looks
 after it and what's missing.
 
-**Today** Berlina uses the files for five things: `berlina apps check` (how far it looks after each app; it changes
+**Today** Berlina uses the files for six things: `berlina apps check` (how far it looks after each app; it changes
 nothing), its home page (each app's entry, below), Uptime Kuma (a monitor for each app), its sign-in (who may open
-each app, below) and its nightly copy (each app's data, below). Next, the same files will publish them through its
-own proxy (PLAN-product.md, phase 11).
+each app, below), its nightly copy (each app's data, below) and, with Berlina's own proxy (`proxy.type: caddy`),
+the app's addresses (below).
 
 ## Where the files go
 
@@ -49,6 +49,15 @@ compose_project: navidrome            # which containers are its own: a whole Co
 containers: [navidrome-navidrome-1]   # …and/or containers by name (two apps may share one, like a database)
 upstream: navidrome-navidrome-1:4533  # where the proxy sends people: host:port or http(s)://host:port
 hosts: [music.example.com]            # its addresses (*.example.com for a whole domain)
+# proxy:                              # how Berlina's Caddy publishes it (below); proxy: false leaves it alone
+#   redirect_from: [old-music.example.com]   # addresses that send people on (301) to the first host
+#   network: navidrome_net            # a Docker network the app is on; Caddy joins it…
+#   address: 10.0.53.2                # …with this address, when the app trusts only that one
+#   max_body: 25MB                    # the biggest upload (no limit by default)
+#   stream: true                      # pass answers on as they come (live events)
+#   allow: { methods: [GET, HEAD], paths: [/api/embed] }   # everything else is refused (405, 404)
+#   headers: { X-Gate: { secret: music-gate } }            # a header with a secret value (below)
+#   snippet: music.caddy              # Caddyfile lines of your own (below)
 sign_in:
   mode: header                        # oidc ("Sign in with Berlina"), forward-auth (Berlina's login in front,
                                       # then the app's own), header (Berlina's login in front, the app trusts
@@ -129,6 +138,32 @@ policy of the same name stops the install, since only one of them can sign peopl
 
 Changing who may open an app restarts the sign-in when you run `sudo berlina install`: it keeps sessions in memory,
 so everyone signs in again on the apps behind Berlina's login (the apps with "Sign in with Berlina" keep their own).
+
+## Published by Berlina's proxy
+
+With `proxy.type: caddy` in `berlina.yaml`, `berlina install` gives each app with `hosts` a site in Berlina's Caddy:
+its addresses go to `upstream`, with a certificate for each. With `sign_in.mode` forward-auth or header, Caddy asks
+Berlina's sign-in first (the rules above), and the app gets `Remote-User`, `Remote-Groups`, `Remote-Email` and
+`Remote-Name` from that answer only: whatever a visitor sends under those names is removed, on public paths too.
+
+- **Its network.** Caddy reaches an app in a container through a Docker network the app is on: name it in
+  `proxy.network` (it must exist; its own project makes it). An app that trusts a fixed address (Navidrome's
+  `ND_REVERSEPROXYWHITELIST`, say) gets it with `proxy.address`. A program on the machine itself is
+  `host.docker.internal:<port>`.
+- **A whole domain** (`*.example.com` in `hosts`) needs a certificate from a DNS record: `proxy.dns: cloudflare`
+  in `berlina.yaml` and the provider's API token (DNS edit on those zones only) in
+  `<secrets>/caddy/cloudflare.token`. The same lets Caddy get every certificate before the domain points at it.
+- **A visitor's real address** behind Cloudflare: `proxy.trusted_proxies: cloudflare`. Without it Caddy sees
+  Cloudflare's addresses, and the sign-in's ban after failed attempts would land on everyone.
+- **Secret headers:** `proxy.headers` take their value from `<secrets>/proxy/<name>`, a file you make
+  (`chmod 600`). The value never goes into the settings or the Caddyfile.
+- **Snippets:** for what the keys can't say, `proxy.snippet` names a file in `caddy.d/` next to `berlina.yaml`.
+  Its lines go inside the site, after the login and before the app (`handle` blocks, `respond`, `request_body`…).
+  Caddy reads it as written: keep it small, and check it with `berlina apps check` and the site itself.
+- **Logs:** each site writes its access log (JSON, two weeks) where Berlina's Sites page reads it.
+
+An address can belong to only one app, Berlina's own addresses to none. Berlina's look on the sign-in pages comes
+with Caddy too.
 
 ## On the home page
 

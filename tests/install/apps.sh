@@ -1,15 +1,23 @@
 #!/usr/bin/env bash
 # `berlina apps check` on a fresh install (install-test): a connected app's level, what Berlina knows of the
 # server, and a file with a mistake; then `berlina install` puts the app on the home page and writes its rules into
-# Authelia, which answers as the file says. Run as root after the install (and tests/install/2fa.sh).
+# Authelia, which answers as the file says, and Berlina's Caddy publishes it (phase 11.5). Run as root after the
+# install (and tests/install/2fa.sh).
 set -euo pipefail
 fail() { echo "FAIL: $1" >&2; exit 1; }
 D=/etc/berlina/apps.d
-cleanup() { docker rm -f demo-web >/dev/null 2>&1 || true; rm -f "$D/demo.yaml" "$D/broken.yaml" /root/demo-pat.pw /root/demo-pat.jar; }
+cleanup() {
+  docker rm -f demo-web >/dev/null 2>&1 || true
+  docker network disconnect demo_net berlina_caddy >/dev/null 2>&1 || true
+  docker network rm demo_net >/dev/null 2>&1 || true
+  rm -f "$D/demo.yaml" "$D/broken.yaml" /root/demo-pat.pw /root/demo-pat.jar
+}
 trap cleanup EXIT
 
-# An app Berlina doesn't run: its own container, published on the host's loopback.
-docker run -d --name demo-web --label com.docker.compose.project=demo -p 127.0.0.1:8099:80 nginx:1.27-alpine >/dev/null
+# An app Berlina doesn't run: its own container on its own network, published on the host's loopback. It answers
+# every path with the request's headers, so the test sees what reaches the app.
+docker network create demo_net >/dev/null
+docker run -d --name demo-web --network demo_net --label com.docker.compose.project=demo -p 127.0.0.1:8099:80 traefik/whoami:v1.10.3 >/dev/null
 for _ in $(seq 1 30); do curl -fs http://127.0.0.1:8099/ >/dev/null && break; sleep 1; done
 mkdir -p "$D"
 cat >"$D/demo.yaml" <<'EOF'
@@ -32,6 +40,7 @@ grep -q '100%' /tmp/apps.txt || fail "the summary should say 100%"
 docker stop demo-web >/dev/null
 out=$(berlina apps check --json)
 jq -e '.apps[] | select(.id == "demo") | .steps[] | select(.step == "watched") | .notes | any(test("Stopped containers: demo-web"))' <<<"$out" >/dev/null || fail "a stopped container isn't named"
+docker start demo-web >/dev/null   # Caddy reaches it by name below
 
 printf 'name: Broken\nruns: sometimes\n' >"$D/broken.yaml"
 if berlina apps check >/tmp/apps.txt 2>&1; then fail "a bad file should make it exit 1"; fi
@@ -52,9 +61,18 @@ rm -f "$D/broken.yaml"
 berlina install >/tmp/apps-install.log 2>&1 || { tail -30 /tmp/apps-install.log; fail "install after removing the bad file"; }
 
 # Berlina's login in front, from the file (phase 11.3): admins with two factors, family may only read, /share/ open.
-cat >>"$D/demo.yaml" <<'EOF'
+# Caddy publishes it on its network (11.5), and its old address sends people on.
+cat >"$D/demo.yaml" <<'EOF'
+name: Demo
+runs: compose
+compose_project: demo
+upstream: demo-web:80
+health: /
+backup: false
+launcher: { url: "http://127.0.0.1:8099", description: Demo site, order: 0 }
 hosts: [demo.example.test]
 sign_in: { mode: forward-auth, read_groups: [family], public: [/share/] }
+proxy: { network: demo_net, redirect_from: [old-demo.example.test] }
 monitor: false
 EOF
 berlina install >/tmp/apps-install.log 2>&1 || { tail -30 /tmp/apps-install.log; fail "install with the demo behind the login"; }
@@ -78,4 +96,20 @@ S=$(awk '$6 == "authelia_session" { print $7 }' /root/demo-pat.jar)
 [ -n "$S" ] || fail "demopat couldn't sign in"
 [ "$(authz GET / "$S")" = 200 ] || fail "family should read the demo (got $(authz GET / "$S"))"
 [ "$(authz POST /form "$S")" = 403 ] || fail "family should not write to the demo (got $(authz POST /form "$S"))"
+
+# Through Caddy, as a browser goes (phase 11.5).
+web() { curl -sS --cacert /var/lib/berlina/secrets/caddy/root.crt --resolve demo.example.test:443:127.0.0.1 --resolve old-demo.example.test:443:127.0.0.1 "$@"; }
+for _ in $(seq 1 30); do [ "$(web -o /dev/null -w '%{http_code}' https://demo.example.test/share/x)" = 200 ] && break; sleep 2; done
+body=$(web -H 'Remote-User: mallory' -H 'Remote-Groups: admins' https://demo.example.test/share/x)
+grep -q '^GET /share/x' <<<"$body" || { echo "$body"; fail "a public path should reach the demo without the login"; }
+if grep -qi '^Remote-\(User\|Groups\): \(mallory\|admins\)' <<<"$body"; then echo "$body"; fail "a visitor's own Remote-User header reached the app"; fi
+code=$(web -o /dev/null -w '%{http_code} %{redirect_url}' -H 'Remote-User: mallory' https://demo.example.test/)
+case "$code" in 302\ https://auth.example.test/*) ;; *) fail "without a session the demo should send people to the login (got $code)";; esac
+body=$(web -b "authelia_session=$S" -H 'Remote-User: mallory' https://demo.example.test/)
+grep -qi '^Remote-User: demopat' <<<"$body" || { echo "$body"; fail "the signed-in user should reach the app as Remote-User"; }
+grep -qi '^Remote-Groups: family' <<<"$body" || { echo "$body"; fail "the user's groups should reach the app"; }
+[ "$(web -o /dev/null -w '%{http_code}' -b "authelia_session=$S" -X POST https://demo.example.test/form)" = 403 ] || fail "Caddy should refuse family's POST as Authelia says"
+code=$(web -o /dev/null -w '%{http_code} %{redirect_url}' https://old-demo.example.test/a?b=1)
+[ "$code" = '301 https://demo.example.test/a?b=1' ] || fail "the old address should send people on (got $code)"
+docker exec berlina_app sh -c 'grep -c "\"host\":\"demo.example.test\"" /proxy-logs/caddy-app-demo_access.log' | grep -qv '^0$' || fail "Caddy's log for the demo should reach Berlina's app"
 echo "apps check: all good"

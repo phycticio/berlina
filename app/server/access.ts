@@ -1,5 +1,6 @@
-// NPM access logs: who visits each site, what they ask for, and what NPM answered.
-// Berlina mounts only the `logs` folder of NPM's proxy_data volume, read-only (never its database or certificates).
+// The proxy's access logs: who visits each site, what they ask for, and what the proxy answered.
+// Berlina's Caddy writes one JSON file per site into its caddy_logs volume; with Nginx Proxy Manager, Berlina mounts
+// only the `logs` folder of NPM's proxy_data volume. Both read-only (never a database or certificates).
 // Every 30 s it reads what was added to each access log since last time; the first time, it also reads the gzipped
 // weeks logrotate keeps. Lines are kept 14 days, per-minute counts 90 days, in /data/access.sqlite.
 //
@@ -7,6 +8,8 @@
 //   proxy-host-<id>_access.log        "proxy":    [time] cache upstream_status status - METHOD scheme host "uri" [Client ip] [Length n] [Gzip r] [Sent-to server] "ua" "referer"
 //   redirection-host-<id>_access.log  "standard": [time] status - METHOD scheme host "uri" [Client ip] [Length n] [Gzip r] "ua" "referer"
 //   default-host_access.log, fallback_access.log: nginx "combined"
+// Caddy (scripts/config.mjs): caddy-<site>_access.log, one JSON object per line ("handled request"); it rolls a file
+// over at 50 MB into caddy-<site>_access-<time>.log, gzipped a moment later.
 // logrotate (weekly, `compress`, no delaycompress) renames access.log to access.log.1.gz and creates a new file, so
 // the end of a file Berlina had half read is the start of the new .1.gz.
 import { createReadStream, mkdirSync } from 'node:fs';
@@ -18,8 +21,20 @@ import { createGunzip } from 'node:zlib';
 
 const KEEP_LINES = 14 * 86400;
 const KEEP_MINUTES = 90 * 86400;
-export const SITE_KEY = /^((proxy|redirection|dead)-host-\d+|default-host|fallback)$/;
+export const SITE_KEY = /^((proxy|redirection|dead)-host-\d+|default-host|fallback|caddy-[a-z0-9-]+)$/;
 const FILE = /^((?:proxy|redirection|dead)-host-\d+|default-host|fallback)_access\.log(?:\.(\d+)\.gz)?$/;
+const CADDY_FILE = /^(caddy-[a-z0-9-]+)_access(?:-(\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}))?\.log(\.gz)?$/;
+
+/** A file of the logs folder: its site, and for a rolled-over one how recent it is (bigger is newer) and whether it's gzipped. */
+export function logFile(name: string): { site: string; rotated: null | { newer: number; gz: boolean } } | null {
+  let m = FILE.exec(name);
+  if (m) return { site: m[1]!, rotated: m[2] ? { newer: -Number(m[2]), gz: true } : null };
+  m = CADDY_FILE.exec(name);
+  if (!m || (!m[2] && m[3])) return null;
+  if (!m[2]) return { site: m[1]!, rotated: null };
+  const [d, t] = m[2].split('T') as [string, string];
+  return { site: m[1]!, rotated: { newer: Date.parse(`${d}T${t.replace(/-/g, ':').replace(/:(\d{3})$/, '.$1')}Z`), gz: !!m[3] } };
+}
 
 export interface Request {
   t: number; // unix seconds
@@ -59,8 +74,40 @@ const COMBINED = new RegExp(`^(\\S+) \\S+ \\S+ \\[([^\\]]+)\\] ${Q} (\\d{3}) (\\
 const unescape = (s: string) => s.replace(/\\x([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
 const dash = (s: string | undefined) => (s === undefined || s === '-' ? null : s);
 
+const first = (h: unknown): string => (Array.isArray(h) && typeof h[0] === 'string' ? h[0] : '');
+
+/** A Caddy access log line (JSON) -> a request. */
+function parseCaddyLine(line: string, site: string): Request | null {
+  let o: { ts?: unknown; status?: unknown; size?: unknown; request?: Record<string, unknown> };
+  try {
+    o = JSON.parse(line) as typeof o;
+  } catch {
+    return null;
+  }
+  const rq = o.request;
+  if (typeof o.ts !== 'number' || typeof o.status !== 'number' || !rq || typeof rq !== 'object') return null;
+  const headers = (rq.headers ?? {}) as Record<string, unknown>;
+  return {
+    t: Math.floor(o.ts),
+    site,
+    cache: null,
+    upstreamStatus: null,
+    status: o.status,
+    method: typeof rq.method === 'string' ? rq.method : '-',
+    host: typeof rq.host === 'string' ? rq.host : '',
+    path: typeof rq.uri === 'string' ? rq.uri : '',
+    // client_ip is the visitor behind a trusted proxy (Cloudflare); remote_ip the address that connected.
+    ip: typeof rq.client_ip === 'string' && rq.client_ip ? rq.client_ip : typeof rq.remote_ip === 'string' ? rq.remote_ip : '',
+    bytes: typeof o.size === 'number' ? o.size : 0,
+    ua: first(headers['User-Agent']),
+    referer: first(headers['Referer']),
+    upstream: null,
+  };
+}
+
 /** One log line -> a request, or null for lines it doesn't recognise. */
 export function parseLine(line: string, site: string): Request | null {
+  if (line.startsWith('{')) return parseCaddyLine(line, site);
   let m = PROXY.exec(line);
   if (m) {
     const t = parseTime(m[1]!);
@@ -291,16 +338,16 @@ export class AccessIndexer {
     try {
       names = await readdir(this.opts.dir);
     } catch (err) {
-      throw new Error(`cannot read NPM's logs folder (${(err as Error).message})`);
+      throw new Error(`cannot read the proxy's logs folder (${(err as Error).message})`);
     }
-    const sites = new Map<string, { live: boolean; rotated: number[] }>();
+    const sites = new Map<string, { live: boolean; rotated: Array<{ name: string; newer: number; gz: boolean }> }>();
     for (const n of names) {
-      const m = FILE.exec(n);
-      if (!m) continue;
-      const e = sites.get(m[1]!) ?? { live: false, rotated: [] };
-      if (m[2]) e.rotated.push(Number(m[2]));
+      const f = logFile(n);
+      if (!f) continue;
+      const e = sites.get(f.site) ?? { live: false, rotated: [] };
+      if (f.rotated) e.rotated.push({ name: n, ...f.rotated });
       else e.live = true;
-      sites.set(m[1]!, e);
+      sites.set(f.site, e);
     }
     let lines = 0;
     const onLine = async (site: string, line: string) => {
@@ -320,12 +367,15 @@ export class AccessIndexer {
       if (!st) continue;
       const known = this.db.prepare('SELECT inode, offset FROM files WHERE site = ?').get(site) as { inode: number; offset: number } | undefined;
       let offset = 0;
+      e.rotated.sort((a, b) => a.newer - b.newer); // oldest first
       if (!known) {
         // First time: the kept weeks, oldest first, then the live file.
-        for (const n of e.rotated.sort((a, b) => b - a)) await readLines(join(this.opts.dir, `${site}_access.log.${n}.gz`), true, 0, (l) => onLine(site, l));
+        for (const r of e.rotated) await readLines(join(this.opts.dir, r.name), r.gz, 0, (l) => onLine(site, l));
       } else if (known.inode !== st.ino || st.size < known.offset) {
-        // Rotated since last time: finish the old file from inside .1.gz, then the new one from the start.
-        if (e.rotated.includes(1)) await readLines(join(this.opts.dir, `${site}_access.log.1.gz`), true, known.offset, (l) => onLine(site, l));
+        // Rotated since last time: finish the old file from the newest rolled-over one (NPM's .1.gz), then the new
+        // one from the start.
+        const last = e.rotated.at(-1);
+        if (last) await readLines(join(this.opts.dir, last.name), last.gz, known.offset, (l) => onLine(site, l));
       } else {
         offset = known.offset;
       }

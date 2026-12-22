@@ -15,7 +15,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CatalogError, loadCatalog } from './catalog.mjs';
 import { autheliaFor, hostCovers, launcherEntry, loadApps, monitorFor } from './apps.mjs';
@@ -161,6 +161,14 @@ if (cfg.mail != null) {
   mail = { host, port, from, secret };
 }
 
+// Cloudflare's published ranges (https://www.cloudflare.com/ips-v4 and ips-v6, checked 2026-12-22).
+const CLOUDFLARE_RANGES = [
+  '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18', '108.162.192.0/18',
+  '190.93.240.0/20', '188.114.96.0/20', '197.234.240.0/22', '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13',
+  '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22',
+  '2400:cb00::/32', '2606:4700::/32', '2803:f800::/32', '2405:b500::/32', '2405:8100::/32', '2a06:98c0::/29', '2c0f:f248::/32',
+];
+const DNS_PROVIDERS = ['cloudflare']; // the DNS modules built into caddy/Dockerfile
 // ── proxy: what sits in front of Berlina.
 //   caddy = Caddy in Berlina's compose project, on ports 80 and 443, with its own certificates
 //   npm   = Nginx Proxy Manager (scripts/npm-setup.sh; Berlina reads its logs)
@@ -190,7 +198,29 @@ if (proxyType === 'caddy') {
     if (typeof r.to !== 'string' || !/^[a-z0-9._-]+:\d{1,5}$/i.test(r.to)) fail(`${where}.to must be host:port, e.g. uptime-kuma:3001`);
     return { host, to: r.to, auth: r.auth !== false };
   });
-  caddy = { tls, email, routes };
+  // dns: certificates through a DNS record instead of the web check. Needed for a whole domain (*.example.com in an
+  // app's hosts), and it lets Caddy get every certificate before ports 80 and 443 point at it. The provider's API
+  // token is the file <secrets>/caddy/<provider>.token, made by hand (never in berlina.yaml).
+  const dns = proxy.dns ?? null;
+  if (dns != null && !DNS_PROVIDERS.includes(dns)) fail(`proxy.dns must be one of: ${DNS_PROVIDERS.join(', ')}`);
+  if (dns && tls !== 'acme') fail('proxy.dns needs proxy.tls acme');
+  // trusted_proxies: who may tell Caddy the visitor's real address, when a CDN sits in front: cloudflare (its
+  // published ranges), or a list of ranges. Without it Caddy sees the CDN, and Authelia's ban after failed sign-ins
+  // would fall on the CDN's addresses: everyone.
+  let trusted = null;
+  if (proxy.trusted_proxies === 'cloudflare') trusted = { ranges: CLOUDFLARE_RANGES, headers: ['CF-Connecting-IP', 'X-Forwarded-For'] };
+  else if (proxy.trusted_proxies != null) {
+    const ranges = list(proxy.trusted_proxies, 'proxy.trusted_proxies (cloudflare, or a list of ranges)').map((r, i) => {
+      if (typeof r !== 'string' || !/^([0-9.]+\/\d{1,2}|[0-9a-f:]+\/\d{1,3})$/i.test(r)) fail(`proxy.trusted_proxies[${i}] must be a range such as 10.0.0.0/8`);
+      return r;
+    });
+    trusted = { ranges, headers: ['X-Forwarded-For'] };
+  }
+  // image: Berlina's own Caddy (caddy/Dockerfile: Caddy plus the DNS providers and response rewriting). A release
+  // pins it by digest; without one, Compose builds it from caddy/ the first time.
+  const image = proxy.image ?? (process.env.BERLINA_CADDY_IMAGE || null);
+  if (image != null && (typeof image !== 'string' || !/^[a-z0-9][a-z0-9._/:-]*(@sha256:[a-f0-9]{64})?$/.test(image))) fail('proxy.image must be an image name, e.g. ghcr.io/owner/berlina-caddy@sha256:…');
+  caddy = { tls, email, dns, trusted, image, routes };
 }
 
 // ── modules: apps Berlina installs and looks after (modules/<id>/module.mjs), each behind Caddy on its own host
@@ -488,6 +518,8 @@ if (previewDir) appVolumes.push(`${previewDir}:/previews`);
 if (drives.some((d) => d.usesPolicy)) appVolumes.push(`${apps.charlie_control}/elements/policy:/elements-policy`);
 // NPM's access and error logs, read-only: only the `logs` folder of its data volume, never its database.
 if (proxyType === 'npm') appVolumes.push({ type: 'volume', source: 'npm_data', target: '/npm-logs', read_only: true, volume: { subpath: 'logs' } });
+// Caddy's access logs (one JSON file per site), read-only.
+if (proxyType === 'caddy') appVolumes.push('caddy_logs:/proxy-logs:ro');
 
 // ── market (optional): Berlina's catalog for a LibreChat that Berlina doesn't run (with modules.charlie, its market is
 // set there). Berlina's app serves it at /mcp/catalog to whoever has the token (<secrets>/app/market.token, made by
@@ -544,6 +576,7 @@ const appEnv = {
   ...(previewDir ? {} : { BERLINA_PREVIEW_DIR: '' }),
   BERLINA_GROUPS: groups.join(','),
   BERLINA_APPS: JSON.stringify(launcher),
+  ...(proxyType === 'caddy' ? { BERLINA_PROXY_LOGS: '/proxy-logs' } : {}),
   // The drives are virtiofs shares from the Mac (FUSE). A drive missing when Colima started shows up as a plain
   // folder on the VM disk; Berlina then calls it "not connected" instead of writing into the VM.
   ...(platform === 'macos-colima' ? { BERLINA_DRIVE_FS_TYPE: '0x65735546' } : {}),
@@ -577,6 +610,7 @@ const signInHosts = signIn.map((s) => new URL(s.url).hostname);
 const CADDY_CA = '/run/secrets/caddy-root.crt';
 let caddyfile = null;
 const caddyServices = {};
+const caddyNetworks = {}; // the connected apps' networks Caddy joins (external: their own projects make them)
 if (caddy) {
   for (const r of caddy.routes) {
     if ([siteHost, ...signInHosts].includes(r.host)) fail(`proxy.routes: ${r.host} is Berlina's own address`);
@@ -584,12 +618,129 @@ if (caddy) {
       fail(`proxy.routes: ${r.host} uses Berlina's login, so it must be on a site.sign_in domain`);
     }
   }
-  const signInFor = (host) => signIn.find((s) => host === s.domain || host.endsWith(`.${s.domain}`));
+  const signInFor = (host) => signIn.find((s) => host.replace(/^\*\./, '') === s.domain || host.replace(/^\*\./, '').endsWith(`.${s.domain}`));
+  // Each site's access log, which Berlina's Sites page reads (app/server/access.ts): JSON, one file per site, kept
+  // two weeks. Caddy leaves out Cookie and Authorization headers.
+  const logTo = (key) => [
+    '\tlog {',
+    `\t\toutput file /var/log/caddy/caddy-${key}_access.log {`,
+    '\t\t\troll_size 50MiB',
+    '\t\t\troll_keep 4',
+    '\t\t\troll_keep_for 336h',
+    '\t\t\tmode 0644',
+    '\t\t}',
+    '\t\tformat json',
+    '\t}',
+  ];
+  const keyOf = (host) => host.replace(/^\*\./, 'all-').replace(/[^a-z0-9]+/g, '-');
+  // Berlina's login in front: Authelia answers for this address (its rules: sso: and the app files), and the user's
+  // headers come only from its answer. What a visitor sends under those names is removed first, public paths too.
+  const USER_HEADERS = ['Remote-User', 'Remote-Groups', 'Remote-Email', 'Remote-Name'];
+  const forwardAuth = (host, indent) => {
+    const t = '\t'.repeat(indent);
+    return [
+      ...USER_HEADERS.map((h) => `${t}request_header -${h}`),
+      `${t}forward_auth authelia:9091 {`,
+      `${t}\turi /api/authz/forward-auth?authelia_url=${signInFor(host).url}/`,
+      `${t}\tcopy_headers ${USER_HEADERS.join(' ')}`,
+      `${t}}`,
+    ];
+  };
+
+  // Connected apps (apps.d/, scripts/apps.mjs): each address to its upstream, as the file's sign_in and proxy say.
+  const taken = new Map([siteHost, ...signInHosts].map((h) => [h, 'Berlina itself']));
+  for (const r of caddy.routes) taken.set(r.host, `proxy.routes or a module`);
+  const snippetsDir = join(dirname(source), 'caddy.d');
+  const snippets = [];
+  const appSites = [];
+  for (const a of connected) {
+    if (!a.hosts.length || !a.proxy.publish) continue;
+    const where = `apps.d/${a.file}`;
+    for (const h of [...a.hosts, ...a.proxy.redirectFrom.map((r) => r.from)]) {
+      if (taken.has(h)) fail(`${where}: ${h} is already published by ${taken.get(h)}`);
+      taken.set(h, where);
+      if (h.startsWith('*.') && caddy.tls === 'acme' && !caddy.dns) fail(`${where}: ${h} needs proxy.dns in berlina.yaml (a certificate for a whole domain needs a DNS record)`);
+    }
+    if (a.proxy.snippet) {
+      const f = join(snippetsDir, a.proxy.snippet);
+      if (!existsSync(f)) fail(`${where}: proxy.snippet ${a.proxy.snippet} is not in ${snippetsDir}`);
+      snippets.push(readFileSync(f, 'utf8'));
+    }
+    if (a.proxy.network) {
+      const prev = caddyNetworks[a.proxy.network];
+      if (prev && prev.address && a.proxy.address && prev.address !== a.proxy.address) fail(`${where}: proxy.address on ${a.proxy.network} differs from another app's`);
+      caddyNetworks[a.proxy.network] = { address: a.proxy.address ?? prev?.address ?? null };
+    }
+    const auth = ['forward-auth', 'header'].includes(a.signIn.mode);
+    // One site per sign-in domain: Authelia's address for the login differs between them.
+    const groups = new Map();
+    for (const h of a.hosts) {
+      const k = auth ? signInFor(h).url : '';
+      groups.set(k, [...(groups.get(k) ?? []), h]);
+    }
+    const to = a.upstream.toLowerCase();
+    const proxyOptions = [
+      ...(a.proxy.stream ? ['\t\t\tflush_interval -1'] : []),
+      ...a.proxy.headers.map((hd) => `\t\t\theader_up ${hd.name} {file./proxy-secrets/${hd.secret}}`),
+    ];
+    const proxyLines = proxyOptions.length ? [`\t\treverse_proxy ${to} {`, ...proxyOptions, '\t\t}'] : [`\t\treverse_proxy ${to}`];
+    for (const hosts of groups.values()) {
+      const allow = a.proxy.allow;
+      appSites.push(
+        `# ${where}: ${a.name}`,
+        `${hosts.join(', ')} {`,
+        ...logTo(`app-${a.id}`),
+        '\troute {',
+        ...(allow?.methods.length ? [`\t\t@not_allowed not method ${allow.methods.join(' ')}`, '\t\trespond @not_allowed 405'] : []),
+        ...(allow?.paths.length ? [`\t\t@not_listed not path ${allow.paths.join(' ')}`, '\t\trespond @not_listed 404'] : []),
+        ...(a.proxy.maxBody ? ['\t\trequest_body {', `\t\t\tmax_size ${a.proxy.maxBody}`, '\t\t}'] : []),
+        ...(auth ? forwardAuth(hosts[0], 2) : []),
+        ...(a.proxy.snippet ? [`\t\timport /etc/caddy/snippets/${a.proxy.snippet}`] : []),
+        ...proxyLines,
+        '\t}',
+        '}',
+        '',
+      );
+    }
+    for (const to2 of new Set(a.proxy.redirectFrom.map((r) => r.to))) {
+      const froms = a.proxy.redirectFrom.filter((r) => r.to === to2).map((r) => r.from);
+      appSites.push(`# ${where}: addresses that send people on`, `${froms.join(', ')} {`, ...logTo(`app-${a.id}`), `\tredir https://${to2}{uri} 301`, '}', '');
+    }
+  }
+
+  // Berlina's look on Authelia's sign-in pages (Authelia has no colour settings): the stylesheet and script go in
+  // before </head>, and /berlina-theme/* comes from Berlina's /auth-theme/*. The version makes browsers and CDNs
+  // fetch new files at once when they change.
+  const themeDir = join(root, 'app', 'web', 'public', 'auth-theme');
+  const themeV = createHash('sha1')
+    .update(['theme.css', 'theme.js'].map((f) => (existsSync(join(themeDir, f)) ? readFileSync(join(themeDir, f)) : '')).join('\0'))
+    .digest('hex')
+    .slice(0, 10);
+  const signInSite = (h) => [
+    `${h} {`,
+    ...logTo('signin'),
+    '\t@theme path_regexp theme ^/berlina-theme/(theme\\.css|theme\\.js|logo\\.svg|fonts/[a-z-]+\\.woff2)$',
+    '\thandle @theme {',
+    '\t\trewrite * /auth-theme/{re.theme.1}',
+    '\t\treverse_proxy app:8400 {',
+    `\t\t\theader_up Host ${siteHost}`,
+    '\t\t}',
+    '\t}',
+    '\thandle {',
+    `\t\treplace "</head>" \`<link rel="stylesheet" href="/berlina-theme/theme.css?v=${themeV}"><script src="/berlina-theme/theme.js?v=${themeV}" defer></script></head>\``,
+    '\t\treverse_proxy authelia:9091 {',
+    '\t\t\theader_up -Accept-Encoding',
+    '\t\t}',
+    '\t}',
+    '}',
+    '',
+  ];
+
   const lines = [
-    '# Generated by scripts/config.mjs from berlina.yaml. Don\'t edit: change berlina.yaml and run it again.',
+    '# Generated by scripts/config.mjs from berlina.yaml and apps.d/. Don\'t edit: change those and run it again.',
     '{',
     ...(caddy.tls === 'acme'
-      ? [`\temail ${caddy.email}`]
+      ? [`\temail ${caddy.email}`, ...(caddy.dns ? [`\tacme_dns ${caddy.dns} {file./secrets/${caddy.dns}.token}`] : [])]
       : [
           '\tlocal_certs',
           '\t# Berlina\'s own certificate authority (scripts/gen-secrets.sh), so the app and people\'s devices can trust it.',
@@ -603,36 +754,47 @@ if (caddy) {
           '\t\t}',
           '\t}',
         ]),
+    '\torder replace after encode',
+    ...(caddy.trusted
+      ? [
+          '\tservers {',
+          '\t\t# The visitor\'s real address, only from these (proxy.trusted_proxies in berlina.yaml).',
+          `\t\ttrusted_proxies static ${caddy.trusted.ranges.join(' ')}`,
+          `\t\tclient_ip_headers ${caddy.trusted.headers.join(' ')}`,
+          '\t}',
+        ]
+      : []),
     '}',
     '',
     `${siteHost} {`,
+    ...logTo('berlina'),
     '\t# Live logs and events (SSE) go out as they come; big uploads come in 50 MB chunks (tus).',
     '\treverse_proxy app:8400 {',
     '\t\tflush_interval -1',
     '\t}',
     '}',
     '',
-    ...signInHosts.flatMap((h) => [`${h} {`, '\treverse_proxy authelia:9091', '}', '']),
+    ...signInHosts.flatMap(signInSite),
     ...caddy.routes.flatMap((r) => [
       `${r.host} {`,
+      ...logTo(keyOf(r.host)),
       ...(r.auth
-        ? [
-            '\t# Berlina\'s login first (Authelia\'s rules in berlina.yaml, sso.access_rules)',
-            '\tforward_auth authelia:9091 {',
-            `\t\turi /api/authz/forward-auth?authelia_url=${signInFor(r.host).url}/`,
-            '\t\tcopy_headers Remote-User Remote-Groups Remote-Email Remote-Name',
-            '\t}',
-          ]
-        : []),
-      ...(r.stream ? [`\treverse_proxy ${r.to} {`, '\t\tflush_interval -1', '\t}'] : [`\treverse_proxy ${r.to}`]),
+        ? ['\t# Berlina\'s login first (Authelia\'s rules)', '\troute {', ...forwardAuth(r.host, 2), ...(r.stream ? [`\t\treverse_proxy ${r.to} {`, '\t\t\tflush_interval -1', '\t\t}'] : [`\t\treverse_proxy ${r.to}`]), '\t}']
+        : r.stream ? [`\treverse_proxy ${r.to} {`, '\t\tflush_interval -1', '\t}'] : [`\treverse_proxy ${r.to}`]),
       '}',
       '',
     ]),
+    ...appSites,
   ];
   caddyfile = lines.join('\n');
+  // Where the snippets are on the server: next to berlina.yaml (the project folder when it is edited elsewhere).
+  const snippetsMount = resolve(dirname(source)) === resolve(root) ? './caddy.d' : snippetsDir;
+  const proxySecrets = connected.some((a) => a.proxy.publish && a.proxy.headers.length);
+  const ownNetworks = ['default', ...new Set(caddy.routes.map((r) => r.network).filter(Boolean))];
+  for (const n of Object.keys(caddyNetworks)) if (ownNetworks.includes(n)) fail(`proxy.network ${n} is one of Berlina's own networks`);
   caddyServices.caddy = {
-    image: 'caddy:2.11.1-alpine',
-    labels: configHash(caddyfile),
+    ...(caddy.image ? { image: caddy.image, pull_policy: 'missing' } : { build: './caddy', image: 'berlina-caddy:2.11.1-1' }),
+    labels: configHash(caddyfile, ...snippets),
     container_name: 'berlina_caddy',
     restart: 'unless-stopped',
     mem_limit: '256m',
@@ -641,14 +803,21 @@ if (caddy) {
       './caddy/generated/Caddyfile:/etc/caddy/Caddyfile:ro',
       'caddy_data:/data',
       'caddy_config:/config',
-      ...(caddy.tls === 'internal' ? [`${secrets}/caddy:/secrets:ro`] : []),
+      'caddy_logs:/var/log/caddy',
+      ...(caddy.tls === 'internal' || caddy.dns ? [`${secrets}/caddy:/secrets:ro`] : []),
+      ...(proxySecrets ? [`${secrets}/proxy:/proxy-secrets:ro`] : []),
+      ...(snippets.length ? [`${snippetsMount}:/etc/caddy/snippets:ro`] : []),
     ],
+    // Programs on the machine itself (upstream host.docker.internal:port): Docker Desktop and Colima name it already.
+    ...(platform === 'linux' ? { extra_hosts: ['host.docker.internal:host-gateway'] } : {}),
     // Inside Berlina's network, its addresses lead straight to Caddy: the app reaches the sign-in service by its
     // public name without going out and back in (routers often can't), and with the right certificate.
     // The same on each module's network: a module reaches Berlina, the sign-in service and the other modules.
-    networks: Object.fromEntries(
-      ['default', ...new Set(caddy.routes.map((r) => r.network).filter(Boolean))].map((n) => [n, { aliases: [siteHost, ...signInHosts, ...caddy.routes.map((r) => r.host)] }]),
-    ),
+    // On a connected app's network (proxy.network), Caddy takes the address the app expects, when the file gives one.
+    networks: {
+      ...Object.fromEntries(ownNetworks.map((n) => [n, { aliases: [siteHost, ...signInHosts, ...caddy.routes.map((r) => r.host)] }])),
+      ...Object.fromEntries(Object.entries(caddyNetworks).map(([n, v]) => [n, v.address ? { ipv4_address: v.address } : {}])),
+    },
     cap_drop: ['ALL'],
     cap_add: ['NET_BIND_SERVICE'],
     security_opt: ['no-new-privileges:true'],
@@ -676,8 +845,10 @@ const override = {
     'socket-proxy': { user: `65534:${dockerGid}` },
   },
   ...(proxyType === 'npm' ? { volumes: { npm_data: { external: true, name: npmVolume } } } : {}),
-  ...(caddy ? { volumes: { caddy_data: {}, caddy_config: {}, ...Object.assign({}, ...rendered.map((r) => r.volumes)) } } : {}),
-  ...(rendered.length ? { networks: Object.assign({}, ...rendered.map((r) => r.networks)) } : {}),
+  ...(caddy ? { volumes: { caddy_data: {}, caddy_config: {}, caddy_logs: {}, ...Object.assign({}, ...rendered.map((r) => r.volumes)) } } : {}),
+  ...(rendered.length || Object.keys(caddyNetworks).length
+    ? { networks: { ...Object.assign({}, ...rendered.map((r) => r.networks)), ...Object.fromEntries(Object.keys(caddyNetworks).map((n) => [n, { external: true }])) } }
+    : {}),
 };
 
 // ── authelia/generated/configuration.yml

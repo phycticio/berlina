@@ -34,11 +34,18 @@ site:
 #   from: berlina@example.com
 #   secret: smtp
 
-# What sits in front of Berlina: none (anything you set up yourself), or npm (Nginx Proxy Manager:
+# What sits in front of Berlina: caddy (Berlina's own, on ports 80 and 443: Berlina, its sign-in pages, the modules
+# and the connected apps in apps.d/), none (anything you set up yourself), or npm (Nginx Proxy Manager:
 # scripts/npm-setup.sh creates the hosts, and Berlina shows NPM's logs on the Docker and sites page).
 proxy:
   type: none
   # npm_volume: proxy_data    # with type npm: NPM's data volume
+  # With type caddy:
+  # tls: acme                 # Let's Encrypt (acme, needs email) or internal (Berlina's own certificate authority)
+  # email: admin@example.com
+  # dns: cloudflare           # certificates by a DNS record: whole domains (*.example.com) and before the switch;
+  #                           # the API token (DNS edit) in <control_dir>/secrets/caddy/cloudflare.token
+  # trusted_proxies: cloudflare   # the visitor's real address behind Cloudflare (or a list of ranges)
 
 # kuma (optional): an Uptime Kuma Berlina doesn't run, which `sudo berlina apps kuma` gives a monitor for each connected
 # app (apps.d/, docs/connected-apps.md). Kuma's own login must be off, with Berlina's login in front of it.

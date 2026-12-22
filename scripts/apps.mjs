@@ -139,6 +139,74 @@ function oidcClientSpec(o, c, hosts, appName) {
  * Reads apps.d/*.yaml. opts: { YAML, templatesDir, groups: [...], catalogIds: [...], modules: [...] }.
  * A bad file is a problem and is left out; the others are still read.
  */
+const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
+const HEADER = /^[A-Za-z][A-Za-z0-9-]{0,63}$/;
+const SECRET = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const SIZE = /^\d{1,6}(KB|MB|GB)$/;
+const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+
+/**
+ * proxy: how Berlina's own proxy (Caddy, proxy.type caddy) publishes the app; false = Berlina's proxy leaves its
+ * addresses alone. Everything is optional: by default each address goes to upstream, behind Berlina's login when
+ * sign_in.mode is forward-auth or header.
+ */
+function proxySpec(p, c, hosts) {
+  const spec = { publish: true, redirectFrom: [], maxBody: null, stream: false, allow: null, headers: [], network: null, address: null, snippet: null };
+  if (p === false) return { ...spec, publish: false };
+  if (p == null) return spec;
+  c.object(p, 'proxy');
+  for (const k of Object.keys(p)) {
+    if (!['redirect_from', 'max_body', 'stream', 'allow', 'headers', 'network', 'address', 'snippet'].includes(k)) c.fail(`proxy: unknown key "${k}"`);
+  }
+  if (!hosts.length) c.fail('proxy needs hosts: the addresses it publishes');
+  // redirect_from: [alias, …] (each sends people to the first host without *.), or { alias: one of hosts, … }.
+  const first = hosts.find((h) => !h.startsWith('*.'));
+  const rf = p.redirect_from ?? [];
+  const pairs = Array.isArray(rf) ? rf.map((h) => [h, null]) : Object.entries(c.object(rf, 'proxy.redirect_from'));
+  spec.redirectFrom = pairs.map(([h, to], i) => {
+    const w = Array.isArray(rf) ? `proxy.redirect_from[${i}]` : `proxy.redirect_from.${h}`;
+    const from = c.match(typeof h === 'string' ? h.toLowerCase() : h, HOST, w, 'a host name such as www.example.com');
+    if (from.startsWith('*.')) c.fail(`${w}: a redirect needs a whole name, not *.`);
+    if (hosts.includes(from)) c.fail(`${w}: ${from} is in hosts too`);
+    let target = first;
+    if (to != null) {
+      target = typeof to === 'string' ? to.toLowerCase() : to;
+      if (!hosts.includes(target) || target.startsWith('*.')) c.fail(`${w}: send people to one of hosts (without *.)`);
+    }
+    if (!target) c.fail(`${w}: there is no host without *. to send people to`);
+    return { from, to: target };
+  });
+  if (new Set(spec.redirectFrom.map((r) => r.from)).size !== spec.redirectFrom.length) c.fail('proxy.redirect_from has the same address twice');
+  if (p.max_body != null) spec.maxBody = c.match(p.max_body, SIZE, 'proxy.max_body', 'a size such as 32MB');
+  spec.stream = c.bool(p.stream, 'proxy.stream');
+  if (p.allow != null) {
+    const al = c.object(p.allow, 'proxy.allow');
+    for (const k of Object.keys(al)) if (!['methods', 'paths'].includes(k)) c.fail(`proxy.allow: unknown key "${k}"`);
+    spec.allow = {
+      methods: c.list(al.methods ?? [], 'proxy.allow.methods').map((m, i) => c.oneOf(typeof m === 'string' ? m.toUpperCase() : m, METHODS, `proxy.allow.methods[${i}]`)),
+      paths: c.list(al.paths ?? [], 'proxy.allow.paths').map((x, i) => c.match(x, /^\/[A-Za-z0-9._~/%-]*\*?$/, `proxy.allow.paths[${i}]`, 'a path such as /api/x, or /api/* for everything under it')),
+    };
+    if (!spec.allow.methods.length && !spec.allow.paths.length) c.fail('proxy.allow needs methods, paths or both');
+  }
+  if (p.headers != null) {
+    const hs = c.object(p.headers, 'proxy.headers');
+    spec.headers = Object.entries(hs).map(([name, v]) => {
+      const w = `proxy.headers.${name}`;
+      if (!HEADER.test(name) || /^(host|remote-|x-forwarded-|connection|upgrade|content-length)/i.test(name)) c.fail(`${w}: not a header Berlina can set`);
+      const o = c.object(v, w);
+      for (const k of Object.keys(o)) if (k !== 'secret') c.fail(`${w}: unknown key "${k}" (a header's value comes from a secret: { secret: name })`);
+      return { name, secret: c.match(o.secret, SECRET, `${w}.secret`, 'a secret name: lowercase letters, digits and - (the file <secrets>/proxy/<name>)') };
+    });
+  }
+  if (p.network != null) spec.network = c.match(p.network, /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/, 'proxy.network', 'a Docker network name');
+  if (p.address != null) {
+    if (!spec.network) c.fail('proxy.address needs proxy.network: the proxy\'s own address on that network');
+    spec.address = c.match(p.address, IPV4, 'proxy.address', 'an IPv4 address such as 10.0.5.2');
+  }
+  if (p.snippet != null) spec.snippet = c.match(p.snippet, /^[a-z0-9][a-z0-9-]{0,63}\.caddy$/, 'proxy.snippet', 'a file name in caddy.d/ such as myapp.caddy');
+  return spec;
+}
+
 export function loadApps(dir, opts) {
   const apps = [];
   const problems = [];
@@ -155,7 +223,7 @@ export function loadApps(dir, opts) {
   // Two files can't claim the same address.
   const owner = new Map();
   for (const a of apps) {
-    for (const h of a.hosts) {
+    for (const h of [...a.hosts, ...a.proxy.redirectFrom.map((r) => r.from)]) {
       if (owner.has(h)) problems.push(`${a.file}: ${h} is already in ${owner.get(h)}`);
       else owner.set(h, a.file);
     }
@@ -196,7 +264,7 @@ function loadApp(path, file, { YAML, templatesDir, groups = ['admins', 'family']
   const { vars: _x, template: _t, ...rest } = raw;
   const a = substitute(rest, vars, c, 'the file');
 
-  const known = new Set(['id', 'name', 'description', 'runs', 'project', 'compose_project', 'containers', 'upstream', 'hosts', 'sign_in', 'launcher', 'health', 'monitor', 'backup', 'catalog', 'module', 'charlie', 'notes']);
+  const known = new Set(['id', 'name', 'description', 'runs', 'project', 'compose_project', 'containers', 'upstream', 'hosts', 'proxy', 'sign_in', 'launcher', 'health', 'monitor', 'backup', 'catalog', 'module', 'charlie', 'notes']);
   for (const k of Object.keys(a)) if (!known.has(k)) c.fail(`unknown key "${k}" (see docs/connected-apps.md)`);
 
   const name = c.text(a.name, 'name', 60);
@@ -211,6 +279,8 @@ function loadApp(path, file, { YAML, templatesDir, groups = ['admins', 'family']
   let upstream = null;
   if (a.upstream != null) upstream = c.match(a.upstream, UPSTREAM, 'upstream', 'host:port, or http(s)://host:port (where the proxy sends people)');
   if (hosts.length && !upstream) c.fail('upstream is needed with hosts: where the proxy sends people');
+
+  const proxy = proxySpec(a.proxy, c, hosts);
 
   const groupSet = new Set(groups);
   const knownGroups = (v, w) =>
@@ -345,6 +415,7 @@ function loadApp(path, file, { YAML, templatesDir, groups = ['admins', 'family']
     containers,
     upstream,
     hosts,
+    proxy,
     signIn,
     launcher,
     health,
@@ -524,7 +595,11 @@ export function parseNpm(lines) {
   return [...byFile.values()].map(({ _scheme, _server, _port, ...r }) => ({ ...r, upstream: _server && _port ? `${_server}:${_port}`.toLowerCase() : null }));
 }
 
-/** The routes in a Caddyfile written by scripts/config.mjs: one block per site, hosts first. */
+/**
+ * The routes in a Caddyfile written by scripts/config.mjs: one block per site, hosts first, its upstream the first
+ * reverse_proxy in it. The sign-in addresses (any reverse_proxy to authelia) are left out; forward_auth anywhere in
+ * a site means Berlina's login is in front; a site that only redirects has redirect.
+ */
 export function parseCaddy(text) {
   const routes = [];
   let cur = null;
@@ -534,7 +609,7 @@ export function parseCaddy(text) {
     if (!line || line.startsWith('#')) continue;
     if (depth === 0 && line.endsWith('{') && line !== '{') {
       const hosts = line.slice(0, -1).split(/[,\s]+/).filter(Boolean).map((h) => h.replace(/^https?:\/\//, '').toLowerCase());
-      cur = { id: hosts[0], hosts, upstream: null, auth: false, locations: [] };
+      cur = { id: hosts[0], hosts, upstream: null, auth: false, locations: [], redirect: null, own: false };
       depth = 1;
       continue;
     }
@@ -543,14 +618,22 @@ export function parseCaddy(text) {
       cur = null;
       continue;
     }
-    if (depth === 1 && cur) {
+    if (cur) {
       let mm;
-      if ((mm = line.match(/^reverse_proxy\s+(\S+)/)) && !cur.upstream && mm[1] !== '{') cur.upstream = mm[1].toLowerCase();
+      if ((mm = line.match(/^reverse_proxy\s+(\S+)/)) && mm[1] !== '{') {
+        const up = mm[1].toLowerCase();
+        if (up.startsWith('authelia:')) cur.own = true; // a sign-in address (its theme comes from app:8400 first)
+        else if (!cur.upstream) cur.upstream = up;
+      }
       if (/^forward_auth\b/.test(line)) cur.auth = true;
+      if ((mm = line.match(/^redir\s+(\S+)/)) && !cur.redirect) cur.redirect = mm[1].replace(/\{uri\}$/, '$request_uri');
     }
     depth += (line.match(/\{/g) || []).length - (line.match(/\}/g) || []).length;
     if (depth === 0) {
-      if (cur && cur.upstream && !cur.upstream.startsWith('authelia:')) routes.push(cur);
+      if (cur && !cur.own && (cur.upstream || cur.redirect)) {
+        const { own: _o, ...r } = cur;
+        routes.push(r);
+      }
       cur = null;
     }
   }

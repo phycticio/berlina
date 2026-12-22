@@ -57,6 +57,7 @@ function frameBytes(stream: 1 | 2, payload: Buffer): Buffer {
 test('Berlina and the proxy cannot be stopped; restart needs the typed name', () => {
   assert.equal(protectionOf('berlina_app'), 'self');
   assert.equal(protectionOf('proxy_app'), 'gateway');
+  assert.equal(protectionOf('berlina_caddy'), 'gateway');
   assert.equal(protectionOf('navidrome-navidrome-1'), null);
   assert.match(checkAction('berlina_app', 'stop', 'berlina_app') ?? '', /can't stop its own/);
   assert.match(checkAction('proxy_app', 'stop', 'proxy_app') ?? '', /can't stop the proxy/);
