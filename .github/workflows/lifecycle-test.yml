@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/free-ports
 
       - name: Build the app image (type checks and tests run inside); three release images
         run: |

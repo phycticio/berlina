@@ -1,0 +1,10 @@
+name: Ports 80 and 443 free
+description: >-
+  Fails fast, with RUNNER_PORT_BUSY and who holds the port, when a GitHub-hosted runner comes with port 80 or 443
+  already taken (rerun-busy-runner.yml then runs the job again on another runner).
+runs:
+  using: composite
+  steps:
+    - name: Ports 80 and 443 free
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/check.sh"

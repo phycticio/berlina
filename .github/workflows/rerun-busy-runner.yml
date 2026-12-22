@@ -1,0 +1,33 @@
+# Runs an install test's failed jobs again when they failed only because their runner came with port 80 or 443
+# already taken (RUNNER_PORT_BUSY from .github/actions/free-ports, or the installer's own "Port 443 is already in
+# use"): GitHub then gives them another runner. Up to two reruns; any other failure is left alone.
+# It never checks out or runs the pull request's code: it only reads the failed jobs' logs and asks for a rerun.
+name: rerun-busy-runner
+
+on:
+  workflow_run:
+    workflows: [install-test, lifecycle-test, modules-test, immich-test]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Rerun if the runner's port was taken
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+          REPO: ${{ github.repository }}
+        run: |
+          log=$(gh run view "$RUN" -R "$REPO" --log-failed 2>/dev/null || true)
+          if grep -qE 'RUNNER_PORT_BUSY|Port (80|443) is already in use' <<<"$log"; then
+            echo "A runner came with port 80 or 443 taken: running the failed jobs again (attempt ${{ github.event.workflow_run.run_attempt }})."
+            gh run rerun "$RUN" -R "$REPO" --failed
+          else
+            echo "A real failure (not a taken port): no rerun."
+          fi

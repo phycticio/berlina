@@ -273,6 +273,7 @@ Things that belong in the offer and the contract, to check with a gestor or lawy
   - update to 0.1.1 with `install.sh`: code swapped, containers kept;
   - the interactive wizard, answered through a pseudo-terminal.
 - **CI:** `install-test.yml` passed on PR #2 on amd64 and arm64 (install, unchanged rerun, 2FA sign-in); `images.yml` built both images.
+- **Busy runners (2026-12-22):** some GitHub-hosted runners come with port 443 already taken (by a program shown as `outbound-proxy`), and the installer's preflight then stops, rightly. The install tests now check ports 80 and 443 first (`.github/actions/free-ports`: wait a minute, then fail at once with `RUNNER_PORT_BUSY` and who holds the port), and `rerun-busy-runner.yml` runs such failed jobs again on another runner (two reruns at most; any other failure is left alone). The preflight check itself is unchanged.
 - **Not yet:** the real release key (decision: the owner makes it once, keeps the private half offline); images on GHCR (phase 2's workflow); Berlina's look on the sign-in pages with Caddy (NPM did it with `sub_filter`; Caddy needs another way); Caddy's access logs on Berlina's pages.
 
 ### Phase 4 as built (2026-12-08)
